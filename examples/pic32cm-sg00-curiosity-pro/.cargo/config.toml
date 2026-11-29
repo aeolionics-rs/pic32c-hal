@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Aeolionics, LLC
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# This board's target, so cargo run from here, and an IDE window opened on this
+# folder, build and analyse the workspace for it. CI and the workspace root pass
+# --target instead.
+[build]
+target = "thumbv8m.base-none-eabi"
