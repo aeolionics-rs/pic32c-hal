@@ -955,12 +955,12 @@ impl<C: Clock, const N: usize> Statistics for Can<C, N> {
     fn statistics(&self) -> Result<BusStatistics, Error> {
         let counts = self.state.with(|inner| inner.counts);
         let mut statistics = BusStatistics::default();
-        statistics.rx_frames = Some(u64::from(counts.rx_frames));
-        statistics.tx_frames = Some(u64::from(counts.tx_frames));
-        statistics.rx_dropped = Some(u64::from(counts.rx_dropped));
-        statistics.rx_overruns = Some(u64::from(counts.rx_overruns));
-        statistics.tx_failed = Some(u64::from(counts.tx_failed));
-        statistics.bus_errors = Some(u64::from(counts.bus_errors));
+        statistics.rx_frames = Some(counts.rx_frames);
+        statistics.tx_frames = Some(counts.tx_frames);
+        statistics.rx_dropped = Some(counts.rx_dropped);
+        statistics.rx_overruns = Some(counts.rx_overruns);
+        statistics.tx_failed = Some(counts.tx_failed);
+        statistics.bus_errors = Some(counts.bus_errors);
         Ok(statistics)
     }
 }
