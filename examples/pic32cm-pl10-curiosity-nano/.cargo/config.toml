@@ -1,0 +1,5 @@
+# This board's target, so cargo run from here, and an IDE window opened on this
+# folder, build and analyse the workspace for it. CI and the workspace root pass
+# --target instead.
+[build]
+target = "thumbv6m-none-eabi"
