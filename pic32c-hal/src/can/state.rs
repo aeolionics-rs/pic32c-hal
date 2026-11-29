@@ -8,15 +8,16 @@
 use core::cell::RefCell;
 use core::task::Waker;
 
-use can_hal::{BusState, Event, Frame, Timestamped, TransmitId};
+use can_hal::{BusErrorKind, BusState, Event, Frame, Timestamped, TransmitId};
 use critical_section::Mutex;
 
+use crate::can::Clock;
 use crate::can::frame::{self, Element};
 use crate::can::order::{MAILBOXES, Outstanding, outcome};
 use crate::can::registers::{
     self, IR_PEA, IR_PED, IR_RF0L, IR_TOO, PSR_BO, PSR_DLEC_SHIFT, PSR_EP, PSR_EW, PSR_LEC_SHIFT, RX_FIFO, RXFS_FFL_MASK, RXFS_FGI_MASK, RXFS_FGI_SHIFT, Ram, Reg, RegisterBlock, Regs, TX_EVENTS, TXEFS_EFFL_MASK, TXEFS_EFGI_MASK, TXEFS_EFGI_SHIFT,
 };
-use crate::can::{BusError, Clock};
+use can_common::ordering::Cause;
 use can_common::queue::Queue;
 use can_common::{Counts, Warning};
 
@@ -35,11 +36,11 @@ pub(crate) struct Inner<T, const N: usize> {
     pub(crate) bus_state: BusState,
     pub(crate) waker: Option<Waker>,
     pub(crate) counts: Counts,
-    /// Whether bus errors are reported, and the latest not yet taken.
+    /// Whether bus errors are reported as events.
     pub(crate) report_bus_errors: bool,
-    pub(crate) bus_error: Option<BusError>,
-    pub(crate) error_waker: Option<Waker>,
-    pub(crate) warning: Warning,
+    /// Whether an error counter is at the warning level, as last read and
+    /// as last reported.
+    warning: Warning,
     /// Whether frames are single-shot, and whether the timeout counter is
     /// watching for one to be marked failed.
     pub(crate) single_shot: bool,
@@ -87,8 +88,6 @@ impl<C: Clock, const N: usize> State<C, N> {
                 bus_state: BusState::ErrorActive,
                 waker: None,
                 report_bus_errors: false,
-                bus_error: None,
-                error_waker: None,
                 warning: Warning::new(),
                 single_shot: false,
                 watching: false,
@@ -204,7 +203,10 @@ impl<T: Clone, const N: usize> Inner<T, N> {
         for mailbox in self.unfinished_mailboxes() {
             let bit = 1 << mailbox;
             if pending & bit == 0 && sent & bit == 0 && cancelled & bit != 0 {
-                self.outstanding.finish(mailbox, None);
+                // Cancelled on going bus-off, or failed single-shot for a
+                // reason the controller doesn't keep.
+                let cause = if self.bus_state == BusState::BusOff { Cause::BusOff } else { Cause::Unknown };
+                self.outstanding.give_up(mailbox, cause);
             }
         }
         self.push_reports();
@@ -260,55 +262,69 @@ impl<T: Clone, const N: usize> Inner<T, N> {
                 self.counts.failed();
             }
             // There is always room: received frames leave space for every
-            // outstanding report and a change of bus state.
+            // outstanding report, a change of bus state and of warning.
             let _ = self.events.push(Event::Transmitted { id, outcome });
         }
     }
 
     fn push_received(&mut self, frame: Frame, now: &T) {
         self.counts.received();
-        if self.events.free() > self.outstanding.len() + 1 {
+        if self.events.free() > self.outstanding.len() + 2 {
             let _ = self.events.push(Event::Received(Timestamped::new(frame, now.clone())));
         } else {
             self.counts.dropped();
         }
     }
 
-    /// Reads the protocol status, queuing a change of bus state, noting a
-    /// bus error and waking `next_warning_change` when the warning level
-    /// changes. Every read of PSR goes through here: reading it resets
-    /// its error codes, which would otherwise be lost.
+    /// Reads the protocol status, counting a bus error (and reporting it,
+    /// when asked) and queuing a change of bus state or of the warning
+    /// level. Every read of PSR goes through here: reading it resets its
+    /// error codes, which would otherwise be lost.
     ///
     /// On going bus-off the controller enters initialisation and holds its
     /// transmissions until it recovers; they are cancelled instead, and so
     /// reported as given up. Returns what PSR read.
     pub(crate) fn update_bus_state(&mut self, r: &RegisterBlock) -> u32 {
         let psr = r.psr.read();
-        if self.report_bus_errors {
-            // The nominal phase's error, else the data phase's.
-            let error = BusError::from_lec((psr >> PSR_LEC_SHIFT) & 0b111).or_else(|| BusError::from_lec((psr >> PSR_DLEC_SHIFT) & 0b111));
-            if let Some(error) = error {
-                self.bus_error = Some(error);
-                self.counts.bus_error();
-                if let Some(waker) = self.error_waker.take() {
-                    waker.wake();
+        // The nominal phase's error, else the data phase's.
+        if let Some(kind) = bus_error_kind((psr >> PSR_LEC_SHIFT) & 0b111).or_else(|| bus_error_kind((psr >> PSR_DLEC_SHIFT) & 0b111)) {
+            self.counts.bus_error();
+            // Left out first when room is short: after the reports, a change
+            // of state or warning, and received frames.
+            if self.report_bus_errors && self.events.free() > self.outstanding.len() + 3 {
+                let _ = self.events.push(Event::BusError(kind));
+            }
+        }
+        self.warning.update(psr & PSR_EW != 0);
+        let state = bus_state(psr);
+        if state != self.bus_state {
+            self.bus_state = state;
+            if state == BusState::BusOff {
+                for mailbox in self.unfinished_mailboxes() {
+                    r.txbcr.write(1 << mailbox);
                 }
             }
+            let _ = self.events.push(Event::BusStateChanged(state));
         }
-        let warning = psr & PSR_EW != 0;
-        self.warning.update(warning);
-        let state = bus_state(psr);
-        if state == self.bus_state {
-            return psr;
-        }
-        self.bus_state = state;
-        if state == BusState::BusOff {
-            for mailbox in self.unfinished_mailboxes() {
-                r.txbcr.write(1 << mailbox);
-            }
-        }
-        let _ = self.events.push(Event::BusStateChanged(state));
+        self.report_warning();
         psr
+    }
+
+    /// Queues the warning level if it has changed since last reported, and
+    /// there is room for it beside the outstanding reports and a change of
+    /// state; otherwise it waits for the next look, merged with any change
+    /// meanwhile.
+    fn report_warning(&mut self) {
+        if self.events.free() > self.outstanding.len() + 1
+            && let Some(level) = self.warning.take_change()
+        {
+            let _ = self.events.push(Event::ErrorWarning(level));
+        }
+    }
+
+    /// Forgets the warning level, as after a reset, without reporting it.
+    pub(crate) fn forget_warning(&mut self) {
+        self.warning.forget();
     }
 
     pub(crate) fn take_id(&mut self) -> TransmitId {
@@ -340,6 +356,19 @@ pub(crate) fn write_element(ram: Ram, index: usize, contents: &Element) {
     for (i, chunk) in contents.data.as_chunks::<4>().0.iter().enumerate().take(words) {
         ram.tx_word(index, 2 + i).write(u32::from_le_bytes(*chunk));
     }
+}
+
+/// The bus error a last error code (PSR's LEC or DLEC) stands for, if any.
+const fn bus_error_kind(lec: u32) -> Option<BusErrorKind> {
+    Some(match lec {
+        1 => BusErrorKind::Stuff,
+        2 => BusErrorKind::Form,
+        3 => BusErrorKind::Acknowledgement,
+        4 => BusErrorKind::BitRecessive,
+        5 => BusErrorKind::BitDominant,
+        6 => BusErrorKind::Crc,
+        _ => return None,
+    })
 }
 
 /// The bus state PSR describes.

@@ -39,6 +39,11 @@ test = false
 bench = false
 
 [[example]]
+name = "can_events"
+test = false
+bench = false
+
+[[example]]
 name = "dma"
 test = false
 bench = false

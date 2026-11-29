@@ -150,15 +150,15 @@ checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 [[package]]
 name = "can-common"
 version = "0.1.0"
-source = "git+https://github.com/aeolionics-rs/can-common#49be1cd26a6f3f575f80cbfd7971e5df1b50b5dd"
+source = "git+https://github.com/aeolionics-rs/can-common#2419ad7edd8c2125a1df1bfabe6dc997a38408d1"
 dependencies = [
  "defmt",
 ]
 
 [[package]]
 name = "can-hal-rs"
-version = "0.4.3"
-source = "git+https://github.com/aeolionics-rs/can-hal-rs?branch=aeolionics#102307cd89f186a71b4f4d48f7d7c004355f8702"
+version = "0.4.4"
+source = "git+https://github.com/aeolionics-rs/can-hal-rs?branch=aeolionics#d2628aa96584a44f92fb73d3eba4ed47f7c4e93b"
 
 [[package]]
 name = "cc"

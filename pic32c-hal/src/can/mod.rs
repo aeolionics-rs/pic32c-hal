@@ -113,8 +113,9 @@ pub struct Config {
     /// not it reports them, and the timeout counter: a frame that fails
     /// raises no interrupt of its own.
     pub retransmit: bool,
-    /// Whether to report each bus error, through [`Can::next_bus_error`].
-    /// Off by default: on a faulty bus there can be thousands a second.
+    /// Whether to report each bus error as an [`Event::BusError`]. Off by
+    /// default: on a faulty bus there can be thousands a second. They are
+    /// counted ([`Statistics`]) either way.
     pub bus_errors: bool,
     /// The generic clock generator to feed the kernel clock from: 2 by
     /// default, which [`clocks::Config::pll_from_xosc`](crate::clocks::Config::pll_from_xosc)
@@ -180,40 +181,6 @@ impl Config {
     pub const fn with_bus_errors(mut self, bus_errors: bool) -> Self {
         self.bus_errors = bus_errors;
         self
-    }
-}
-
-/// A bus error the controller saw, from its last error code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[non_exhaustive]
-pub enum BusError {
-    /// More than five equal bits in a row.
-    Stuff,
-    /// A fixed-form field held an illegal bit.
-    Form,
-    /// The frame it sent wasn't acknowledged.
-    Acknowledgement,
-    /// It sent a recessive bit and read back a dominant one.
-    BitRecessive,
-    /// It sent a dominant bit and read back a recessive one.
-    BitDominant,
-    /// A received frame's CRC didn't match.
-    Crc,
-}
-
-impl BusError {
-    /// The error a last error code (PSR's LEC) stands for, if any.
-    pub(crate) const fn from_lec(lec: u32) -> Option<Self> {
-        Some(match lec {
-            1 => Self::Stuff,
-            2 => Self::Form,
-            3 => Self::Acknowledgement,
-            4 => Self::BitRecessive,
-            5 => Self::BitDominant,
-            6 => Self::Crc,
-            _ => return None,
-        })
     }
 }
 
@@ -441,9 +408,8 @@ impl<C: Clock, const N: usize> Can<C, N> {
             inner.report_bus_errors = config.bus_errors;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
-            inner.bus_error = None;
             inner.bus_state = BusState::ErrorActive;
-            inner.warning.forget();
+            inner.forget_warning();
         });
         Ok(())
     }
@@ -479,9 +445,8 @@ impl<C: Clock, const N: usize> Can<C, N> {
             inner.report_bus_errors = config.bus_errors;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
-            inner.bus_error = None;
             inner.bus_state = BusState::ErrorActive;
-            inner.warning.forget();
+            inner.forget_warning();
         });
         self.set_filter_lists(lists);
         configure(r, self.regs.ram(), config, lists);
@@ -526,42 +491,6 @@ impl<C: Clock, const N: usize> Can<C, N> {
         regs.get().cccr.read() & CCCR_INIT == 0 && self.state.with(|inner| inner.update_bus_state(regs.get())) & PSR_ACT_MASK != 0
     }
 
-    /// The next bus error, waiting for one, when the channel was configured
-    /// to report them ([`Config::bus_errors`]); otherwise it waits for ever.
-    /// Errors that come faster than they are read are counted
-    /// ([`Statistics`]) but only the latest is kept.
-    pub async fn next_bus_error(&self) -> BusError {
-        poll_fn(|cx| {
-            self.state.with(|inner| {
-                if let Some(error) = inner.bus_error.take() {
-                    Poll::Ready(error)
-                } else {
-                    inner.error_waker = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            })
-        })
-        .await
-    }
-
-    /// Whether either error counter is at the warning level (96 or more)
-    /// once that has changed since the last call, waiting for a change. It
-    /// changes with the counters, so not in step with
-    /// [`Event::BusStateChanged`]: it is still set when the channel becomes
-    /// error passive or goes bus-off (can-hal's [`BusState`] has no warning
-    /// state). Changes that come faster than they are read are merged, so a
-    /// change and back may go unseen.
-    pub async fn next_warning_change(&self) -> bool {
-        let regs = self.regs;
-        poll_fn(|cx| {
-            self.state.with(|inner| {
-                let _ = inner.update_bus_state(regs.get());
-                inner.warning.poll_change(cx)
-            })
-        })
-        .await
-    }
-
     /// The next event, waiting for one.
     pub async fn next_event(&self) -> Event<Frame, C::Instant> {
         let regs = self.regs;
@@ -604,16 +533,13 @@ fn wait_for_init(r: &RegisterBlock, value: u32) -> Result<(), Error> {
     Err(Error::InitTimeout)
 }
 
-/// The interrupts `config` needs: Tx events, frames received, overruns
+/// The interrupts the channel uses: Tx events, frames received, overruns
 /// and message RAM access failures, cancellations finished, error warning,
-/// error passive and bus-off changes, and each bus error if reported or if
-/// frames are single-shot (see
+/// error passive and bus-off changes, and each bus error, counted whether or
+/// not it is reported (and watched for when frames are single-shot: see
 /// [`Inner::watch_failures`](state::Inner::watch_failures)). The timeout
 /// counter's is enabled only while it is needed.
-const fn interrupts(config: Config) -> u32 {
-    let base = IR_TEFN | IR_TEFL | IR_RF0N | IR_RF0L | IR_MRAF | IR_TCF | IR_EW | IR_EP | IR_BO;
-    if config.bus_errors || !config.retransmit { base | IR_PEA | IR_PED } else { base }
-}
+const INTERRUPTS: u32 = IR_TEFN | IR_TEFL | IR_RF0N | IR_RF0L | IR_MRAF | IR_TCF | IR_EW | IR_EP | IR_BO | IR_PEA | IR_PED;
 
 /// Writes `config` to the controller, which must be in initialisation, and
 /// lays out and clears its message RAM.
@@ -689,7 +615,7 @@ fn configure(r: &RegisterBlock, ram: Ram, config: Config, lists: (usize, usize))
     r.tscc.write(TSCC_TSS_INTERNAL);
     r.tocc.write(if config.retransmit { 0 } else { (ERROR_FRAME_BITS << TOCC_TOP_SHIFT) | TOCC_ETOC });
 
-    r.ie.write(interrupts(config));
+    r.ie.write(INTERRUPTS);
     r.ils.write(0);
     r.ile.write(ILE_EINT0);
     r.txbtie.write(0);

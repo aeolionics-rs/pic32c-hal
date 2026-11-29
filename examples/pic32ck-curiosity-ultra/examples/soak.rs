@@ -479,6 +479,8 @@ async fn can_task(mut can: can0::Channel) -> ! {
                 Event::BusStateChanged(_) => {
                     CAN_STATE_CHANGES.fetch_add(1, Ordering::Relaxed);
                 }
+                // The warning level, and bus errors, which the soak doesn't ask for.
+                _ => {}
             }
         }
         while let Some(reply) = pending.front() {
