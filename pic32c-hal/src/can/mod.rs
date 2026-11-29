@@ -63,7 +63,7 @@ use can_common::queue::Queue;
 use order::{MAILBOXES, Outstanding};
 use registers::{
     CCCR_BRSE, CCCR_CCE, CCCR_DAR, CCCR_FDOE, CCCR_INIT, CCCR_MON, CCCR_TEST, COUNTS, DBTP_TDC, ECR_RP, EFEC_FIFO0, EFT_CLASSIC, FILTERS_SIZE_SHIFT, GFC_ANFE_REJECT, GFC_ANFS_REJECT, H1_MM_SHIFT, ILE_EINT0, IR_BO, IR_EP, IR_EW, IR_MRAF, IR_PEA,
-    IR_PED, IR_RF0L, IR_RF0N, IR_TCF, IR_TEFL, IR_TEFN, MRCFG_OFFSET_SHIFT, PSR_ACT_MASK, RXF0C_F0S_SHIFT, Ram, RegisterBlock, Regs, SFEC_FIFO0, SFID1_SHIFT, SFT_CLASSIC, T1_EFC, TEST_LBCK, TOCC_ETOC, TOCC_TOP_SHIFT, TSCC_TSS_INTERNAL,
+    IR_PED, IR_RF0L, IR_RF0N, IR_TCF, IR_TEFL, IR_TEFN, MRCFG_OFFSET_SHIFT, PSR_ACT_MASK, PSR_BO, RXF0C_F0S_SHIFT, Ram, RegisterBlock, Regs, SFEC_FIFO0, SFID1_SHIFT, SFT_CLASSIC, T1_EFC, TEST_LBCK, TOCC_ETOC, TOCC_TOP_SHIFT, TSCC_TSS_INTERNAL,
     TXBC_TFQS_SHIFT, TXEFC_EFS_SHIFT, TXFQS_TFQF, TXFQS_TFQPI_MASK, TXFQS_TFQPI_SHIFT,
 };
 
@@ -936,16 +936,25 @@ impl<C: Clock, const N: usize> BusStatus for Status<C, N> {
     }
 }
 
+/// Whether [`Recover::recover`] is to start recovery, by the protocol status
+/// and the CC control register: the controller is bus-off, and still in the
+/// initialisation going bus-off put it in.
+const fn starts_recovery(psr: u32, cccr: u32) -> bool {
+    psr & PSR_BO != 0 && cccr & CCCR_INIT != 0
+}
+
 impl<C: Clock, const N: usize> Recover for Can<C, N> {
     type Error = Error;
 
     /// Going bus-off puts the controller in initialisation; leaving it starts
     /// recovery, which ends after 129 runs of 11 recessive bits. If the
-    /// controller isn't bus-off, it re-enters and leaves initialisation.
+    /// controller isn't bus-off, or has left initialisation (its recovery is
+    /// under way), this does nothing. A channel stopped while bus-off is in
+    /// initialisation too, and this starts it.
     fn recover(&mut self) -> Result<(), Error> {
         let r = self.registers();
-        enter_init(r)?;
-        leave_init(r)
+        let psr = self.state.with(|inner| inner.update_bus_state(r));
+        if starts_recovery(psr, r.cccr.read()) { leave_init(r) } else { Ok(()) }
     }
 }
 
@@ -962,5 +971,21 @@ impl<C: Clock, const N: usize> Statistics for Can<C, N> {
         statistics.tx_failed = Some(counts.tx_failed);
         statistics.bus_errors = Some(counts.bus_errors);
         Ok(statistics)
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::registers::{CCCR_INIT, PSR_BO};
+    use super::starts_recovery;
+
+    #[test]
+    fn only_a_bus_off_controller_still_in_initialisation_starts() {
+        assert!(starts_recovery(PSR_BO, CCCR_INIT));
+        // Recovering: initialisation left.
+        assert!(!starts_recovery(PSR_BO, 0));
+        // Not bus-off, whether on the bus or stopped.
+        assert!(!starts_recovery(0, 0));
+        assert!(!starts_recovery(0, CCCR_INIT));
     }
 }
