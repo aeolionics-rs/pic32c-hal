@@ -9,6 +9,10 @@
 //! every kind of classic frame (standard and extended IDs, data and remote,
 //! DLC 0 to 15) and every FD frame length, with and without bit-rate
 //! switching, must come back both received unchanged and reported sent.
+//! Then acceptance filters: one standard identifier, a masked range of
+//! extended ones (FD frames too), too many filters refused, cleared, lists
+//! empty or longer than the RAM refused, and shorter lists from the
+//! configuration (one standard, two extended), both kinds still filtered.
 //!
 //! The CK board's `can_loopback`, cut down. Results go out over the virtual
 //! COM port; LED0 blinks slowly when all passed, fast on a failure.
@@ -19,10 +23,10 @@
 use core::fmt::Write;
 use core::time::Duration;
 
-use can_hal::{BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome, ReceiveEvents, SamplePoint};
+use can_hal::{BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Filter, Filterable, Frame, Outcome, ReceiveEvents, SamplePoint};
 use cortex_m_rt::entry;
 use panic_halt as _;
-use pic32c_hal::can::{BitTiming, Can, Config, FdMessageRam, InterruptHandler, Mode, State};
+use pic32c_hal::can::{BitTiming, Can, Config, EXTENDED_FILTERS, Error, FdMessageRam, InterruptHandler, Mode, STANDARD_FILTERS, State};
 use pic32c_hal::gpio::{Level, Output};
 use pic32c_hal::uart::{self, Uart};
 use pic32c_hal::{bind_interrupts, peripherals};
@@ -106,6 +110,7 @@ fn main() -> ! {
         let _ = writeln!(log, "not error active");
         failures += 1;
     }
+    failures += filters(&mut can, &mut log, config);
     if failures == 0 {
         let _ = writeln!(log, "can_loopback: all passed");
     } else {
@@ -181,5 +186,102 @@ fn every_fd_frame(can: &mut Channel, log: &mut Log) -> u32 {
         }
     }
     let _ = writeln!(log, "every FD frame: {frames} frames, {failures} failures");
+    failures
+}
+
+/// Sends `frame`: it must be reported sent, and come back received if and
+/// only if `passes`.
+fn filtered(can: &mut Channel, log: &mut Log, frame: &Frame, passes: bool) -> u32 {
+    let tx = match ConfirmedTransmit::<Frame>::try_transmit(can, frame) {
+        Ok(tx) => tx,
+        Err(e) => {
+            let _ = writeln!(log, "{frame:?}: transmit {e:?}");
+            return 1;
+        }
+    };
+    let (mut received, mut sent) = (false, false);
+    while !sent || (passes && !received) {
+        match can.receive_event_timeout(TIMEOUT).ok().flatten() {
+            Some(Event::Received(r)) if r.frame() == frame && passes => received = true,
+            Some(Event::Transmitted { id, outcome: Outcome::Sent(_) }) if id == tx => sent = true,
+            other => {
+                let _ = writeln!(log, "{frame:?} (should pass: {passes}): sent {sent}, received {received}, then {other:?}");
+                return 1;
+            }
+        }
+    }
+    if !passes && let Ok(Some(other)) = can.receive_event_timeout(Duration::from_millis(5)) {
+        let _ = writeln!(log, "{frame:?} should be filtered out, then {other:?}");
+        return 1;
+    }
+    0
+}
+
+/// Acceptance filters, on the channel `config` sets up.
+fn filters(can: &mut Channel, log: &mut Log, config: Config) -> u32 {
+    let standard = |id: u16| Frame::Can(CanFrame::new(CanId::new_standard(id).unwrap(), &[1, 2, 3]).unwrap());
+    let extended = |id: u32| Frame::Can(CanFrame::new(CanId::new_extended(id).unwrap(), &[4, 5, 6]).unwrap());
+    let fd = |id: u32| Frame::Fd(CanFdFrame::new(CanId::new_extended(id).unwrap(), &[7; 24], true, false).unwrap());
+    let mut failures = 0;
+
+    // One standard identifier: it passes, its neighbour and extended frames
+    // don't.
+    let _ = can.set_filters(&[Filter::new(CanId::new_standard(0x123).unwrap(), 0x7FF)]);
+    failures += filtered(can, log, &standard(0x123), true);
+    failures += filtered(can, log, &standard(0x124), false);
+    failures += filtered(can, log, &extended(0x1234_5678), false);
+
+    // A masked range of extended identifiers (the low byte free), FD frames
+    // too, and one standard identifier beside it.
+    let _ = can.set_filters(&[Filter::new(CanId::new_extended(0x1234_5600).unwrap(), 0x1FFF_FF00), Filter::new(CanId::new_standard(0x700).unwrap(), 0x7FF)]);
+    failures += filtered(can, log, &extended(0x1234_5678), true);
+    failures += filtered(can, log, &extended(0x1234_5778), false);
+    failures += filtered(can, log, &standard(0x700), true);
+    failures += filtered(can, log, &standard(0x123), false);
+    failures += filtered(can, log, &fd(0x1234_5601), true);
+    failures += filtered(can, log, &fd(0x1234_5701), false);
+
+    // Too many standard filters: refused, and everything accepted.
+    let too_many = [const { Filter::new(CanId::Standard(0x100), 0x7FF) }; STANDARD_FILTERS + 1];
+    let refused = can.set_filters(&too_many);
+    if refused != Err(Error::TooManyFilters) {
+        let _ = writeln!(log, "{} standard filters: {refused:?}", STANDARD_FILTERS + 1);
+        failures += 1;
+    }
+    failures += filtered(can, log, &standard(0x124), true);
+    failures += filtered(can, log, &extended(0x1234_5778), true);
+
+    // An empty list, or one longer than the RAM holds: refused, the channel
+    // as it was.
+    for lists in [(0, 2), (2, 0), (STANDARD_FILTERS + 1, 1), (1, EXTENDED_FILTERS + 1)] {
+        let refused = can.reconfigure(config.with_filter_lists(lists.0, lists.1));
+        if refused != Err(Error::FilterListsOutOfRange) {
+            let _ = writeln!(log, "lists {lists:?}: {refused:?}");
+            failures += 1;
+        }
+    }
+
+    // Shorter lists from the configuration: one standard, two extended.
+    // Both kinds are filtered: with extended filters only, standard frames
+    // are all rejected.
+    if let Err(e) = can.reconfigure(config.with_filter_lists(1, 2)).and_then(|()| can.start()) {
+        let _ = writeln!(log, "filters: lists (1, 2): {e:?}");
+        return failures + 1;
+    }
+    let _ = can.set_filters(&[Filter::new(CanId::new_extended(0x1234_5600).unwrap(), 0x1FFF_FF00)]);
+    failures += filtered(can, log, &extended(0x1234_5678), true);
+    failures += filtered(can, log, &extended(0x0BAD_CAFE), false);
+    failures += filtered(can, log, &standard(0x124), false);
+    let two = [Filter::new(CanId::Standard(5), 0x7FF), Filter::new(CanId::Standard(6), 0x7FF)];
+    let refused = can.set_filters(&two);
+    if refused != Err(Error::TooManyFilters) {
+        let _ = writeln!(log, "two standard filters with lists (1, 2): {refused:?}");
+        failures += 1;
+    }
+    // Cleared: everything passes, both kinds.
+    let _ = can.clear_filters();
+    failures += filtered(can, log, &standard(0x125), true);
+    failures += filtered(can, log, &extended(0x0BAD_CAFE), true);
+    let _ = writeln!(log, "filters: {failures} failures");
     failures
 }

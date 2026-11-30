@@ -183,11 +183,12 @@ programs, to their own repository, aeolionics-rs/pic32c-hal (crate
   the hardware can only set at init goes in the configuration, what it can
   change live goes through `Filterable` on the channel. Here: the RAM types
   take their filter room as const generics (`ClassicMessageRam<S = 8,
-  E = 16>`, so a build that filters extended identifiers only can take
-  `<0, 16>`, 576 bytes);
+  E = 16>`, at least 1 of each, so a build that filters extended
+  identifiers only can take `<1, 16>`, 580 bytes);
   `Config::with_filter_lists(standard, extended)` sets the list lengths in
-  use (default all; longer than the RAM is `FilterListsTooLong`; a length
-  of 0 leaves that kind unfiltered, all accepted); `set_filters` is exact
+  use (default all; empty or longer than the RAM is
+  `FilterListsOutOfRange`, since a kind with no list couldn't be rejected,
+  aeolionics-rs/pic32c-hal#41); `set_filters` is exact
   within those lengths or `TooManyFilters`. Filters survive a reconfigure
   that keeps the lengths. Both boards, both builds, pass.
 - `pic32c-hal::usb`: CDC-ACM echo on J203.

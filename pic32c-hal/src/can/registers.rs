@@ -201,6 +201,9 @@ pub(crate) struct Sections<const W: usize, const S: usize, const E: usize> {
 impl<const W: usize, const S: usize, const E: usize> Sections<W, S, E> {
     const fn new() -> Self {
         // The controller's limits: 128 standard filter elements, 64 extended.
+        // At least one of each, or frames of a kind with none couldn't be
+        // rejected while filters of the other kind are set.
+        const { assert!(S >= 1 && E >= 1, "at least one standard and one extended filter") };
         const { assert!(S <= 128 && E <= 64, "at most 128 standard and 64 extended filters") };
         Self {
             standard_filters: [const { Reg::new() }; S],
@@ -230,9 +233,10 @@ impl<const W: usize, const S: usize, const E: usize> Sections<W, S, E> {
 
 /// A controller's message RAM for a classic channel: eight-byte data fields,
 /// with room for `STANDARD` standard and `EXTENDED` extended acceptance
-/// filters (by default 8 and 16: 608 bytes in all), so the smallest parts (a
-/// SAM C21's 32 KiB of SRAM, say) lose little to it; a build that filters
-/// extended identifiers only might take `ClassicMessageRam<0, 16>`. The application declares one per
+/// filters (by default 8 and 16: 608 bytes in all; at least one of each), so
+/// the smallest parts (a SAM C21's 32 KiB of SRAM, say) lose little to it; a
+/// build that filters extended identifiers only might take
+/// `ClassicMessageRam<1, 16>`. The application declares one per
 /// controller in SRAM (a `static_cell::ConstStaticCell`, say), and gives it
 /// to [`Can::new`](crate::can::Can::new).
 ///
@@ -249,7 +253,7 @@ pub struct ClassicMessageRam<const STANDARD: usize = STANDARD_FILTERS, const EXT
 pub struct FdMessageRam<const STANDARD: usize = STANDARD_FILTERS, const EXTENDED: usize = EXTENDED_FILTERS>(Sections<16, STANDARD, EXTENDED>);
 
 const _: () = assert!(core::mem::size_of::<ClassicMessageRam>() == 608);
-const _: () = assert!(core::mem::size_of::<ClassicMessageRam<0, 16>>() == 576);
+const _: () = assert!(core::mem::size_of::<ClassicMessageRam<1, 16>>() == 580);
 const _: () = assert!(core::mem::size_of::<FdMessageRam>() == 1952);
 
 // SAFETY: the controller and the one channel that owns the RAM are its only
