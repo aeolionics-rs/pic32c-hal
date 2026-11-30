@@ -6,7 +6,7 @@
 //! whatever order they finish in, as can-hal's `ConfirmedTransmit` requires:
 //! can-common's ordering, with can-hal's ids and outcomes.
 
-use can_common::ordering::Done;
+use can_common::ordering::{Cause, Done};
 use can_hal::{Abort, Failure, Outcome, TransmitId};
 
 /// The transmit FIFO's buffers, and so the transmissions outstanding at
@@ -21,6 +21,16 @@ pub(crate) fn outcome<T>(done: Done<T>) -> Outcome<T> {
     match done {
         Done::Sent(time) => Outcome::Sent(time),
         Done::Aborted => Outcome::Aborted(Abort::Confirmed),
-        Done::GaveUp => Outcome::Failed(Failure::GaveUp),
+        Done::GaveUp(cause) => Outcome::Failed(failure(cause)),
+    }
+}
+
+/// Why a transmission was given up, as can-hal reports it.
+pub(crate) const fn failure(cause: Cause) -> Failure {
+    match cause {
+        Cause::ArbitrationLost => Failure::ArbitrationLost,
+        Cause::BusError => Failure::BusError,
+        Cause::BusOff => Failure::BusOff,
+        _ => Failure::GaveUp,
     }
 }

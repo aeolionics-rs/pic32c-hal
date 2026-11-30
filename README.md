@@ -343,8 +343,9 @@ The plan is to publish to crates.io once these have stabilized.
   Curiosity Pro (EV53V42A; VCOM on SERCOM4 PD19/PD20, LED0 PA20, LED1
   PA18, SW0 PB07, SW1 PB11), examples `blink`, `uart_echo`, `watchdog`
   (with the unique ID), `can_loopback` (internal loopback), `can_listen`
-  (bus monitoring) and `can_ping` (against an echo node; with
-  `tools/host/can_echo.py` on a Linux host), `dma`,
+  (bus monitoring), `can_ping` (against an echo node; with
+  `tools/host/can_echo.py` on a Linux host) and `can_events` (the error
+  warning and bus errors, alone on CAN0), `dma`,
   `uart_dma` (256-byte blocks echoed by DMA, a block at a time),
   `uart_ring` (the ring receiver, driven from the host), `spi` (in
   loopback on the mikroBUS pins, SERCOM2), `rtc` (the 32.768 kHz crystal
@@ -389,7 +390,11 @@ The plan is to publish to crates.io once these have stabilized.
   0/0; and CAN1 as FD at 500 kbit/s and 2 Mbit/s: `can_ping` built with
   `CAN_FD=1` passed 10 rounds in 957 ms against the CoreMP135 (1,080 frames
   each way, FD ones of every length to 64 bytes with and without bit-rate
-  switching, eight 64-byte ones at once), error-active at 0/0. Then
+  switching, eight 64-byte ones at once), error-active at 0/0. With
+  nothing on J502, `can_events`: a frame nobody acknowledges set the
+  warning and went error passive (not bus-off), its acknowledgement errors
+  counted (528 in 200 ms) and, once asked for, each reported, then aborted
+  `Aborted(Confirmed)`. Then
   `gpio`: the pulls on the empty mikroBUS socket's AN and RST both ways,
   both buttons released, LED1 reading back what it drives, the reset
   state on drop; `open_drain` (the chip's own) on PD01-PD00: low and let
