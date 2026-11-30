@@ -50,7 +50,7 @@ mod can0;
 #[path = "common/net.rs"]
 mod net;
 
-use can_hal::{BusState, BusStatus, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome};
+use can_hal::{AsyncReceiveEvents, BusState, BusStatus, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome};
 use embassy_executor::Spawner;
 use embassy_futures::join::join4;
 use embassy_futures::select::{Either, select};
@@ -454,8 +454,9 @@ async fn can_task(mut can: can0::Channel) -> ! {
     // Echoes waiting for a transmit buffer.
     let mut pending: heapless::Deque<Frame, 64> = heapless::Deque::new();
     loop {
-        // An event, or a second without one (to refresh the counters).
-        if let Either::First(event) = select(can.next_event(), Timer::after_secs(1)).await {
+        // An event, or a second without one (to refresh the counters). The
+        // channel's wait never fails.
+        if let Either::First(Ok(event)) = select(can.next_event(), Timer::after_secs(1)).await {
             match event {
                 Event::Received(frame) => match frame.frame().id() {
                     CanId::Standard(id) if id & 0x400 == 0 => {

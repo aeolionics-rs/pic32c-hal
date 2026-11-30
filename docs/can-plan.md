@@ -200,6 +200,15 @@ programs, to their own repository, aeolionics-rs/pic32c-hal (crate
   `Event<Frame, u64>` 88). An FD frame it hears, given a data phase and FD
   RAM, is counted received and dropped in the interrupt handler, never
   queued. Host tests cover the drop; the SG00's `can_loopback` passes.
+- The async wait (2026-11-30, aeolionics-rs/can-common#4): the inherent
+  `next_event(&self)` gives way to can-hal's `AsyncReceiveEvents`, whose
+  `wait_event` returns once an event is queued and leaves it for
+  `try_receive_event` (cancel-safe, so it goes in a `select`), with
+  `next_event` provided to take it. The wait reads the bus state as
+  `try_receive_event` does, and checks the queue and registers its waker in
+  one critical section. The SG00's `can_loopback` checks it with a waker of
+  its own: pending with nothing queued, woken by the interrupt after a
+  frame, the events left to take. The Ultra's `soak` uses it; not run.
 - `pic32c-hal::usb`: CDC-ACM echo on J203.
 - `pic32c-hal::flash`: on both boards, page erase 19.4 ms, a 1 KiB row
   write 3.4 ms, a 32-byte word write 110 µs; data reads back from rows,
