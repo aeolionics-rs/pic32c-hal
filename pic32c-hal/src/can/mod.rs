@@ -16,10 +16,10 @@
 //! [`CanFrame`] for classic frames only. A channel of `Frame`s also transmits
 //! `CanFrame`s. It reports each frame [`Sent`](can_hal::Outcome::Sent) from
 //! the controller's Tx event FIFO, interleaving those reports with the frames
-//! received in the order they started on the bus. It also implements
-//! [`Filterable`], [`BusStatus`], [`Recover`] and [`Statistics`]. Classic
-//! frames keep their DLC, 9 to 15 included, and received remote frames carry
-//! no data.
+//! received in the order they started on the bus, and [`AsyncReceiveEvents`]
+//! to wait for them. It also implements [`Filterable`], [`BusStatus`],
+//! [`Recover`] and [`Statistics`]. Classic frames keep their DLC, 9 to 15
+//! included, and received remote frames carry no data.
 //!
 //! A channel of `CanFrame`s given a data phase and FD message RAM reads a bus
 //! that also carries FD frames: it receives them, as the protocol asks, and
@@ -58,7 +58,7 @@ use crate::Peri;
 use crate::gpio;
 use crate::interrupt::typelevel::{Binding, Handler, Interrupt as _};
 
-use can_hal::{AbortError, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Recover, Statistics, TransmitId, TryTransmitError};
+use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Recover, Statistics, TransmitId, TryTransmitError};
 
 pub use instance::{Instance, InterruptHandler, RxPin, TxPin};
 pub use registers::{ClassicMessageRam, EXTENDED_FILTERS, FdMessageRam, MessageRam, STANDARD_FILTERS};
@@ -266,8 +266,8 @@ impl<F: TryFrom<Frame> + Into<Frame> + Clone + Send + 'static> ChannelFrame for 
 /// An `M_CAN` channel with confirmed transmission, of frames `F`
 /// ([`ChannelFrame`]), as its [`State`] holds them.
 ///
-/// Its events are read with [`ReceiveEvents`], or asynchronously with
-/// [`next_event`](Self::next_event).
+/// Its events are read with [`ReceiveEvents`], and waited for with
+/// [`AsyncReceiveEvents`].
 pub struct Can<C: Clock + 'static, const N: usize, F: ChannelFrame = Frame> {
     regs: Regs,
     state: &'static State<C, N, F>,
@@ -507,23 +507,6 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
     pub fn is_synchronized(&self) -> bool {
         let regs = self.regs;
         regs.get().cccr.read() & CCCR_INIT == 0 && self.state.with(|inner| inner.update_bus_state(regs.get())) & PSR_ACT_MASK != 0
-    }
-
-    /// The next event, waiting for one.
-    pub async fn next_event(&self) -> Event<F, C::Instant> {
-        let regs = self.regs;
-        poll_fn(|cx| {
-            self.state.with(|inner| {
-                let _ = inner.update_bus_state(regs.get());
-                if let Some(event) = inner.events.pop() {
-                    Poll::Ready(event)
-                } else {
-                    inner.waker = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            })
-        })
-        .await
     }
 }
 
@@ -802,6 +785,32 @@ impl<C: Clock, const N: usize, F: ChannelFrame> ReceiveEvents<F> for Can<C, N, F
             }
             core::hint::spin_loop();
         }
+    }
+}
+
+impl<C: Clock, const N: usize, F: ChannelFrame> AsyncReceiveEvents<F> for Can<C, N, F> {
+    /// Looks at the bus state as [`try_receive_event`](ReceiveEvents::try_receive_event)
+    /// does, so a change of it is an event to wait for; the interrupt handler
+    /// wakes the wait.
+    ///
+    /// # Errors
+    ///
+    /// Never.
+    fn wait_event(&mut self) -> impl Future<Output = Result<(), Error>> + Send {
+        let (regs, state) = (self.regs, self.state);
+        poll_fn(move |cx| {
+            // The check and the waker in one critical section, which the
+            // interrupt handler's push can't come between.
+            state.with(|inner| {
+                let _ = inner.update_bus_state(regs.get());
+                if inner.events.is_empty() {
+                    inner.waker = Some(cx.waker().clone());
+                    Poll::Pending
+                } else {
+                    Poll::Ready(Ok(()))
+                }
+            })
+        })
     }
 }
 

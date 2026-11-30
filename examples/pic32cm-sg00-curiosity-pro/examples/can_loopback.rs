@@ -13,6 +13,10 @@
 //! extended ones (FD frames too), too many filters refused, cleared, lists
 //! empty or longer than the RAM refused, and shorter lists from the
 //! configuration (one standard, two extended), both kinds still filtered.
+//! Last, the async wait (`AsyncReceiveEvents`), polled with a waker of its own
+//! that counts the interrupt's wakes: with nothing queued it is pending and
+//! nothing wakes it; after a frame, the interrupt wakes it once the frame is
+//! done, and it leaves the frame heard back and its report to take.
 //!
 //! The CK board's `can_loopback`, cut down. Results go out over the virtual
 //! COM port; LED0 blinks slowly when all passed, fast on a failure.
@@ -21,9 +25,13 @@
 #![no_main]
 
 use core::fmt::Write;
+use core::future::Future;
+use core::pin::pin;
+use core::sync::atomic::{AtomicU32, Ordering};
+use core::task::{Context, RawWaker, RawWakerVTable, Waker};
 use core::time::Duration;
 
-use can_hal::{BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Filter, Filterable, Frame, Outcome, ReceiveEvents, SamplePoint};
+use can_hal::{AsyncReceiveEvents, BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Filter, Filterable, Frame, Outcome, ReceiveEvents, SamplePoint};
 use cortex_m_rt::entry;
 use panic_halt as _;
 use pic32c_hal::can::{BitTiming, Can, Config, EXTENDED_FILTERS, Error, FdMessageRam, InterruptHandler, Mode, STANDARD_FILTERS, State};
@@ -111,6 +119,7 @@ fn main() -> ! {
         failures += 1;
     }
     failures += filters(&mut can, &mut log, config);
+    failures += wait_then_take(&mut can, &mut log);
     if failures == 0 {
         let _ = writeln!(log, "can_loopback: all passed");
     } else {
@@ -154,6 +163,65 @@ fn round_trip(can: &mut Channel, log: &mut Log, frame: &Frame) -> u32 {
         }
     }
     0
+}
+
+/// How often [`waker`]'s waker was woken.
+static WAKES: AtomicU32 = AtomicU32::new(0);
+
+/// A waker that counts its wakes, for polling the wait without an executor.
+fn waker() -> Waker {
+    const VTABLE: RawWakerVTable = RawWakerVTable::new(|_| RawWaker::new(core::ptr::null(), &VTABLE), wake, wake, |_| {});
+    fn wake(_: *const ()) {
+        WAKES.fetch_add(1, Ordering::SeqCst);
+    }
+    // SAFETY: the vtable's functions touch nothing the pointer points to.
+    unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) }
+}
+
+/// Whether the waker is woken more than `seen` times within `within`.
+fn woken_after(seen: u32, within: embassy_time::Duration) -> bool {
+    let start = embassy_time::Instant::now();
+    while start.elapsed() < within {
+        if WAKES.load(Ordering::SeqCst) > seen {
+            return true;
+        }
+    }
+    false
+}
+
+/// The async wait: pending with nothing queued, and nothing wakes it; after a
+/// frame, woken by the interrupt (unless the frame was done before the first
+/// poll), then ready, with the frame heard back and its report left to take.
+fn wait_then_take(can: &mut Channel, log: &mut Log) -> u32 {
+    let waker = waker();
+    let mut cx = Context::from_waker(&waker);
+    let quiet = {
+        let seen = WAKES.load(Ordering::SeqCst);
+        let mut wait = pin!(can.wait_event());
+        wait.as_mut().poll(&mut cx).is_pending() && !woken_after(seen, embassy_time::Duration::from_millis(50))
+    };
+    let frame = Frame::Can(CanFrame::new(ids()[0], &[0x5A]).unwrap());
+    let Ok(tx) = ConfirmedTransmit::<Frame>::try_transmit(can, &frame) else {
+        let _ = writeln!(log, "wait: transmit refused");
+        return 1;
+    };
+    let (pending, woken, ready) = {
+        let seen = WAKES.load(Ordering::SeqCst);
+        let mut wait = pin!(can.wait_event());
+        let pending = wait.as_mut().poll(&mut cx).is_pending();
+        let woken = pending && woken_after(seen, embassy_time::Duration::from_millis(50));
+        (pending, woken, wait.as_mut().poll(&mut cx).is_ready())
+    };
+    let (mut received, mut sent) = (false, false);
+    while let Ok(Some(event)) = can.try_receive_event() {
+        match event {
+            Event::Received(r) if r.frame() == &frame => received = true,
+            Event::Transmitted { id, outcome: Outcome::Sent(_) } if id == tx => sent = true,
+            _ => {}
+        }
+    }
+    let _ = writeln!(log, "wait: quiet {quiet}; after a frame pending {pending}, woken {woken}, ready {ready}, received {received}, sent {sent}");
+    u32::from(!(quiet && (woken || !pending) && ready && received && sent))
 }
 
 fn every_classic_frame(can: &mut Channel, log: &mut Log) -> u32 {

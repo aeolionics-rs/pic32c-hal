@@ -158,7 +158,7 @@ dependencies = [
 [[package]]
 name = "can-hal-rs"
 version = "0.4.4"
-source = "git+https://github.com/aeolionics-rs/can-hal-rs?branch=aeolionics#2fcfc40352be7903fa216ebc36b33abda71b41a5"
+source = "git+https://github.com/aeolionics-rs/can-hal-rs?branch=aeolionics#c6852bd78ee54c343dbc4048b489aad97ecae6f9"
 
 [[package]]
 name = "cc"
