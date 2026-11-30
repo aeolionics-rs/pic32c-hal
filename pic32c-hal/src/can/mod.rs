@@ -10,14 +10,20 @@
 //! types.
 //!
 //! The channel confirms its transmissions: it implements can-hal's
-//! [`ConfirmedTransmit`] and [`ReceiveEvents`] for [`CanFrame`] and, with a
-//! data phase ([`Config::with_data`]) and [`FdMessageRam`], for FD
-//! [`Frame`]s, reporting each frame [`Sent`](can_hal::Outcome::Sent) from
-//! the controller's Tx event FIFO, and interleaving those reports with the
-//! frames received in the order they started on the bus. It also implements
+//! [`ConfirmedTransmit`] and [`ReceiveEvents`] for its frame type, chosen
+//! with its [`State`]'s: [`Frame`] (the default) for classic and, with a data
+//! phase ([`Config::with_data`]) and [`FdMessageRam`], FD frames, or
+//! [`CanFrame`] for classic frames only. A channel of `Frame`s also transmits
+//! `CanFrame`s. It reports each frame [`Sent`](can_hal::Outcome::Sent) from
+//! the controller's Tx event FIFO, interleaving those reports with the frames
+//! received in the order they started on the bus. It also implements
 //! [`Filterable`], [`BusStatus`], [`Recover`] and [`Statistics`]. Classic
 //! frames keep their DLC, 9 to 15 included, and received remote frames carry
 //! no data.
+//!
+//! A channel of `CanFrame`s given a data phase and FD message RAM reads a bus
+//! that also carries FD frames: it receives them, as the protocol asks, and
+//! counts each as received and dropped.
 //!
 //! [`Can::new`] takes the controller, its interrupt binding, its pins, its
 //! message RAM ([`ClassicMessageRam`] for a classic channel,
@@ -249,18 +255,27 @@ const TDC_MAX_PRESCALER: u16 = 2;
 /// flags, 8 of delimiter and 3 of intermission, with room to spare.
 pub(crate) const ERROR_FRAME_BITS: u32 = 32;
 
-/// An `M_CAN` channel with confirmed transmission.
+/// A frame type a channel carries, by can-hal's conversions: [`Frame`],
+/// classic or FD, or [`CanFrame`], classic only. A frame received that
+/// doesn't convert (an FD frame, to a channel of `CanFrame`s) is dropped and
+/// counted.
+pub trait ChannelFrame: TryFrom<Frame> + Into<Frame> + Clone + Send + 'static {}
+
+impl<F: TryFrom<Frame> + Into<Frame> + Clone + Send + 'static> ChannelFrame for F {}
+
+/// An `M_CAN` channel with confirmed transmission, of frames `F`
+/// ([`ChannelFrame`]), as its [`State`] holds them.
 ///
 /// Its events are read with [`ReceiveEvents`], or asynchronously with
 /// [`next_event`](Self::next_event).
-pub struct Can<C: Clock + 'static, const N: usize> {
+pub struct Can<C: Clock + 'static, const N: usize, F: ChannelFrame = Frame> {
     regs: Regs,
-    state: &'static State<C, N>,
+    state: &'static State<C, N, F>,
     /// The kernel clock's GCLK channel.
     gclk_channel: usize,
 }
 
-impl<C: Clock, const N: usize> Can<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
     /// Sets `can` up on `tx` and `rx` with `ram` as its message RAM, feeds
     /// its kernel clock from [`Config`]'s generator, binds it to `state` and
     /// enables its interrupt, leaving it in initialisation:
@@ -285,7 +300,7 @@ impl<C: Clock, const N: usize> Can<C, N> {
         tx: Peri<'static, impl TxPin<T, IOSET>>,
         rx: Peri<'static, impl RxPin<T, IOSET>>,
         ram: &'static mut impl MessageRam,
-        state: &'static State<C, N>,
+        state: &'static State<C, N, F>,
         config: Config,
     ) -> Result<Self, Error>
     where
@@ -319,7 +334,7 @@ impl<C: Clock, const N: usize> Can<C, N> {
     }
 
     /// Configures the controller and binds it to `state`.
-    fn configure(regs: Regs, state: &'static State<C, N>, gclk_channel: usize, config: Config) -> Result<Self, Error> {
+    fn configure(regs: Regs, state: &'static State<C, N, F>, gclk_channel: usize, config: Config) -> Result<Self, Error> {
         let lists = filter_lists(regs.ram(), &config)?;
         let r = regs.get();
         enter_init(r)?;
@@ -482,7 +497,7 @@ impl<C: Clock, const N: usize> Can<C, N> {
     /// A read-only view of the channel's error state, to read it without
     /// the channel.
     #[must_use]
-    pub const fn status(&self) -> Status<C, N> {
+    pub const fn status(&self) -> Status<C, N, F> {
         Status { regs: self.regs, state: self.state }
     }
 
@@ -495,7 +510,7 @@ impl<C: Clock, const N: usize> Can<C, N> {
     }
 
     /// The next event, waiting for one.
-    pub async fn next_event(&self) -> Event<Frame, C::Instant> {
+    pub async fn next_event(&self) -> Event<F, C::Instant> {
         let regs = self.regs;
         poll_fn(|cx| {
             self.state.with(|inner| {
@@ -679,14 +694,10 @@ fn clear(ram: Ram) {
     }
 }
 
-impl<C: Clock, const N: usize> ConfirmedTransmit<Frame> for Can<C, N> {
-    type Error = Error;
-
-    fn capacity(&self) -> usize {
-        MAILBOXES
-    }
-
-    fn try_transmit(&mut self, frame: &Frame) -> Result<TransmitId, TryTransmitError<Error>> {
+impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
+    /// Hands `frame` to the controller: [`ConfirmedTransmit::try_transmit`]
+    /// for either frame type.
+    fn transmit(&mut self, frame: &Frame) -> Result<TransmitId, TryTransmitError<Error>> {
         let regs = self.regs;
         let r = regs.get();
         if matches!(frame, Frame::Fd(_)) && r.cccr.read() & CCCR_FDOE == 0 {
@@ -712,19 +723,37 @@ impl<C: Clock, const N: usize> ConfirmedTransmit<Frame> for Can<C, N> {
         })
     }
 
-    fn abort(&mut self, id: TransmitId) -> Result<(), AbortError<Error>> {
+    /// Asks the controller to cancel transmission `id`:
+    /// [`ConfirmedTransmit::abort`] for either frame type.
+    fn cancel(&mut self, id: TransmitId) {
         let regs = self.regs;
         self.state.with(|inner| {
             if let Some(mailbox) = inner.outstanding.request_abort(id) {
                 regs.get().txbcr.write(1 << mailbox);
             }
         });
+    }
+}
+
+impl<C: Clock, const N: usize, F: ChannelFrame> ConfirmedTransmit<F> for Can<C, N, F> {
+    type Error = Error;
+
+    fn capacity(&self) -> usize {
+        MAILBOXES
+    }
+
+    fn try_transmit(&mut self, frame: &F) -> Result<TransmitId, TryTransmitError<Error>> {
+        self.transmit(&frame.clone().into())
+    }
+
+    fn abort(&mut self, id: TransmitId) -> Result<(), AbortError<Error>> {
+        self.cancel(id);
         Ok(())
     }
 }
 
-/// A classic channel's frames, through the [`Frame`] implementation.
-impl<C: Clock, const N: usize> ConfirmedTransmit<CanFrame> for Can<C, N> {
+/// A channel of [`Frame`]s sends classic frames too.
+impl<C: Clock, const N: usize> ConfirmedTransmit<CanFrame> for Can<C, N, Frame> {
     type Error = Error;
 
     fn capacity(&self) -> usize {
@@ -732,19 +761,20 @@ impl<C: Clock, const N: usize> ConfirmedTransmit<CanFrame> for Can<C, N> {
     }
 
     fn try_transmit(&mut self, frame: &CanFrame) -> Result<TransmitId, TryTransmitError<Error>> {
-        ConfirmedTransmit::<Frame>::try_transmit(self, &Frame::Can(frame.clone()))
+        self.transmit(&Frame::Can(frame.clone()))
     }
 
     fn abort(&mut self, id: TransmitId) -> Result<(), AbortError<Error>> {
-        ConfirmedTransmit::<Frame>::abort(self, id)
+        self.cancel(id);
+        Ok(())
     }
 }
 
-impl<C: Clock, const N: usize> ReceiveEvents<Frame> for Can<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> ReceiveEvents<F> for Can<C, N, F> {
     type Error = Error;
     type Timestamp = C::Instant;
 
-    fn receive_event(&mut self) -> Result<Event<Frame, C::Instant>, Error> {
+    fn receive_event(&mut self) -> Result<Event<F, C::Instant>, Error> {
         loop {
             if let Some(event) = self.try_receive_event()? {
                 return Ok(event);
@@ -753,7 +783,7 @@ impl<C: Clock, const N: usize> ReceiveEvents<Frame> for Can<C, N> {
         }
     }
 
-    fn try_receive_event(&mut self) -> Result<Option<Event<Frame, C::Instant>>, Error> {
+    fn try_receive_event(&mut self) -> Result<Option<Event<F, C::Instant>>, Error> {
         let regs = self.regs;
         Ok(self.state.with(|inner| {
             let _ = inner.update_bus_state(regs.get());
@@ -761,7 +791,7 @@ impl<C: Clock, const N: usize> ReceiveEvents<Frame> for Can<C, N> {
         }))
     }
 
-    fn receive_event_timeout(&mut self, timeout: Duration) -> Result<Option<Event<Frame, C::Instant>>, Error> {
+    fn receive_event_timeout(&mut self, timeout: Duration) -> Result<Option<Event<F, C::Instant>>, Error> {
         let deadline = C::deadline(timeout);
         loop {
             if let Some(event) = self.try_receive_event()? {
@@ -786,7 +816,7 @@ impl<C: Clock, const N: usize> ReceiveEvents<Frame> for Can<C, N> {
 /// The lists change in message RAM while the channel runs, so the channel
 /// stays on the bus: frames arriving during the change meet the old filters
 /// or the new. The list lengths themselves are set at configuration.
-impl<C: Clock, const N: usize> Filterable for Can<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> Filterable for Can<C, N, F> {
     type Error = Error;
 
     fn set_filters(&mut self, filters: &[Filter]) -> Result<(), Error> {
@@ -811,7 +841,7 @@ impl<C: Clock, const N: usize> Filterable for Can<C, N> {
     }
 }
 
-impl<C: Clock, const N: usize> BusStatus for Can<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> BusStatus for Can<C, N, F> {
     type Error = Error;
 
     fn bus_state(&self) -> Result<BusState, Error> {
@@ -827,20 +857,20 @@ impl<C: Clock, const N: usize> BusStatus for Can<C, N> {
 /// the channel: a USB control handler answering a request for it, say. It
 /// reads the protocol status through the channel's state, so that a bus
 /// error the read clears is still reported.
-pub struct Status<C: Clock + 'static, const N: usize> {
+pub struct Status<C: Clock + 'static, const N: usize, F: ChannelFrame = Frame> {
     regs: Regs,
-    state: &'static State<C, N>,
+    state: &'static State<C, N, F>,
 }
 
-impl<C: Clock, const N: usize> Clone for Status<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> Clone for Status<C, N, F> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<C: Clock, const N: usize> Copy for Status<C, N> {}
+impl<C: Clock, const N: usize, F: ChannelFrame> Copy for Status<C, N, F> {}
 
-impl<C: Clock, const N: usize> BusStatus for Status<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> BusStatus for Status<C, N, F> {
     type Error = Error;
 
     fn bus_state(&self) -> Result<BusState, Error> {
@@ -871,7 +901,7 @@ const fn starts_recovery(psr: u32, cccr: u32) -> bool {
     psr & PSR_BO != 0 && cccr & CCCR_INIT != 0
 }
 
-impl<C: Clock, const N: usize> Recover for Can<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> Recover for Can<C, N, F> {
     type Error = Error;
 
     /// Going bus-off puts the controller in initialisation; leaving it starts
@@ -886,7 +916,7 @@ impl<C: Clock, const N: usize> Recover for Can<C, N> {
     }
 }
 
-impl<C: Clock, const N: usize> Statistics for Can<C, N> {
+impl<C: Clock, const N: usize, F: ChannelFrame> Statistics for Can<C, N, F> {
     type Error = Error;
 
     fn statistics(&self) -> Result<BusStatistics, Error> {

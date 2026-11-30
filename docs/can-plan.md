@@ -191,6 +191,15 @@ programs, to their own repository, aeolionics-rs/pic32c-hal (crate
   aeolionics-rs/pic32c-hal#41); `set_filters` is exact
   within those lengths or `TooManyFilters`. Filters survive a reconfigure
   that keeps the lengths. Both boards, both builds, pass.
+- The frame type (2026-11-30, aeolionics-rs/can-common#5): chosen with the
+  `State`, `State<C, N, F = Frame>`, and the channel follows it. A channel of
+  `Frame`s is as before; a channel of `CanFrame`s implements
+  `ConfirmedTransmit` and `ReceiveEvents` for `CanFrame`, so code generic
+  over one frame type can use it on a classic bus, and its events take less
+  than half the room (an `Event<CanFrame, u64>` is 40 bytes, an
+  `Event<Frame, u64>` 88). An FD frame it hears, given a data phase and FD
+  RAM, is counted received and dropped in the interrupt handler, never
+  queued. Host tests cover the drop; the SG00's `can_loopback` passes.
 - `pic32c-hal::usb`: CDC-ACM echo on J203.
 - `pic32c-hal::flash`: on both boards, page erase 19.4 ms, a 1 KiB row
   write 3.4 ms, a 32-byte word write 110 µs; data reads back from rows,
