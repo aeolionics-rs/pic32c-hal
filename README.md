@@ -342,7 +342,8 @@ The plan is to publish to crates.io once these have stabilized.
 - `examples/pic32cm-sg00-curiosity-pro`: board support for the SG00
   Curiosity Pro (EV53V42A; VCOM on SERCOM4 PD19/PD20, LED0 PA20, LED1
   PA18, SW0 PB07, SW1 PB11), examples `blink`, `uart_echo`, `watchdog`
-  (with the unique ID), `can_loopback` (internal loopback), `can_listen`
+  (with the unique ID), `can_loopback` (internal loopback, and the
+  acceptance filters), `can_listen`
   (bus monitoring), `can_ping` (against an echo node; with
   `tools/host/can_echo.py` on a Linux host) and `can_events` (the error
   warning and bus errors, alone on CAN0), `dma`,

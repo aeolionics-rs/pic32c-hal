@@ -23,8 +23,9 @@
 //!
 //! Then acceptance filters: one standard identifier, a masked range of
 //! extended ones (FD frames too, on the FD channel), too many filters
-//! refused, cleared, shorter lists from the configuration (none for
-//! standard identifiers) and lists longer than the RAM refused. Then the FD channel, reconfigured as classic, must refuse an FD frame;
+//! refused, cleared, lists empty or longer than the RAM refused, and shorter
+//! lists from the configuration (one standard, two extended), both kinds
+//! still filtered. Then the FD channel, reconfigured as classic, must refuse an FD frame;
 //! the classic one must refuse a data phase (`FdNeedsFdRam`).
 //!
 //! Results go out over the virtual COM port; LED0 blinks slowly when all
@@ -40,7 +41,7 @@ use can_hal::{BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmi
 use can0::Channel;
 use cortex_m_rt::entry;
 use panic_halt as _;
-use pic32ck_curiosity_ultra::pic32c_hal::can::{BitTiming, Config, Error, Mode, STANDARD_FILTERS};
+use pic32ck_curiosity_ultra::pic32c_hal::can::{BitTiming, Config, EXTENDED_FILTERS, Error, Mode, STANDARD_FILTERS};
 use pic32ck_curiosity_ultra::pic32c_hal::gpio::{Level, Output};
 use pic32ck_curiosity_ultra::time;
 use pic32ck_curiosity_ultra::uart::Uart;
@@ -277,30 +278,44 @@ fn filters(can: &mut Channel, log: &mut Uart) -> u32 {
     failures += filtered(can, log, &standard(0x124), true);
     failures += filtered(can, log, &extended(0x0BAD_CAFE), true);
 
-    // Shorter lists from the configuration: no standard list (standard
-    // frames all pass, a standard filter is refused), two extended.
-    if let Err(e) = can.reconfigure(config.with_filter_lists(0, 2)).and_then(|()| can.start()) {
-        let _ = writeln!(log, "filters: lists (0, 2): {e:?}");
+    // An empty list, or one longer than the RAM holds: refused, the channel
+    // as it was.
+    for lists in [(0, 2), (2, 0), (STANDARD_FILTERS + 1, 1), (1, EXTENDED_FILTERS + 1)] {
+        let refused = can.reconfigure(config.with_filter_lists(lists.0, lists.1));
+        if refused != Err(Error::FilterListsOutOfRange) {
+            let _ = writeln!(log, "lists {lists:?}: {refused:?}");
+            failures += 1;
+        }
+    }
+
+    // Shorter lists from the configuration: one standard, two extended.
+    // Both kinds are filtered: with extended filters only, standard frames
+    // are all rejected.
+    if let Err(e) = can.reconfigure(config.with_filter_lists(1, 2)).and_then(|()| can.start()) {
+        let _ = writeln!(log, "filters: lists (1, 2): {e:?}");
         return failures + 1;
     }
     let _ = can.set_filters(&[Filter::new(CanId::new_extended(0x1234_5600).unwrap(), 0x1FFF_FF00)]);
     failures += filtered(can, log, &extended(0x1234_5678), true);
     failures += filtered(can, log, &extended(0x0BAD_CAFE), false);
+    failures += filtered(can, log, &standard(0x124), false);
+    // One of each kind fits.
+    let _ = can.set_filters(&[Filter::new(CanId::new_extended(0x1234_5600).unwrap(), 0x1FFF_FF00), Filter::new(CanId::new_standard(0x124).unwrap(), 0x7FF)]);
     failures += filtered(can, log, &standard(0x124), true);
+    failures += filtered(can, log, &standard(0x125), false);
     let three = [Filter::new(CanId::Extended(1), 0x1FFF_FFFF), Filter::new(CanId::Extended(2), 0x1FFF_FFFF), Filter::new(CanId::Extended(3), 0x1FFF_FFFF)];
-    for (name, filters) in [("three extended", &three[..]), ("a standard", &[Filter::new(CanId::Standard(5), 0x7FF)][..])] {
+    let two = [Filter::new(CanId::Standard(5), 0x7FF), Filter::new(CanId::Standard(6), 0x7FF)];
+    for (name, filters) in [("three extended", &three[..]), ("two standard", &two[..])] {
         let refused = can.set_filters(filters);
         if refused != Err(Error::TooManyFilters) {
-            let _ = writeln!(log, "{name} filter(s) with lists (0, 2): {refused:?}");
+            let _ = writeln!(log, "{name} filters with lists (1, 2): {refused:?}");
             failures += 1;
         }
     }
-    // Longer than the RAM holds: refused, the channel as it was.
-    let refused = can.reconfigure(config.with_filter_lists(STANDARD_FILTERS + 1, 0));
-    if refused != Err(Error::FilterListsTooLong) {
-        let _ = writeln!(log, "lists longer than the RAM: {refused:?}");
-        failures += 1;
-    }
+    // Cleared: everything passes, both kinds.
+    let _ = can.clear_filters();
+    failures += filtered(can, log, &standard(0x125), true);
+    failures += filtered(can, log, &extended(0x0BAD_CAFE), true);
     let _ = writeln!(log, "filters: {failures} failures");
     failures
 }
