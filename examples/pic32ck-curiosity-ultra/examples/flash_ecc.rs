@@ -32,6 +32,12 @@
 //!
 //! Results go out over the virtual COM port; LED0 blinks slowly when all
 //! passed, fast on a failure.
+//!
+//! On the GC01 (2026-12-01, fuse in bypass and unlocked, cache on) all pass:
+//! a double error reaches the CPU through the CMCC as a precise bus error,
+//! the image pyOCD wrote runs with ECC on, and the double fault in bypass
+//! flips data bits 0 and 1. The 4 KiB page, uncached, reads in 294 µs
+//! checked and 215 µs in bypass.
 
 #![no_std]
 #![no_main]
@@ -85,8 +91,9 @@ fn set_reg(address: usize, value: u32) {
     unsafe { core::ptr::write_volatile(address as *mut u32, value) }
 }
 
-/// Sets ECCCTL, leaving ECCUNLCK set (writing it 0 would lock the mode
-/// until reset).
+/// Sets ECCCTL, leaving the mode unlocked. ECCUNLCK reads 1 while the mode
+/// can change, but a 1 written to it locks the mode until reset (seen on the
+/// GC01), so it's written 0.
 fn set_mode(mode: EccMode) {
     let bits = match mode {
         EccMode::On => 0b00,
@@ -94,7 +101,7 @@ fn set_mode(mode: EccMode) {
         EccMode::DynamicNoBusError => 0b10,
         EccMode::Bypass => 0b11,
     };
-    set_reg(ECCCTRL, (reg(ECCCTRL) & !ECCCTL) | ECCUNLCK | (bits << 4));
+    set_reg(ECCCTRL, (reg(ECCCTRL) & !(ECCCTL | ECCUNLCK)) | (bits << 4));
 }
 
 /// Injects `mode`'s fault on reads of the flash word at `offset`. FLTMD and
@@ -217,7 +224,7 @@ impl Bench<'_> {
     }
 
     fn in_bypass(&mut self) {
-        let _ = writeln!(self.log, "bypass:");
+        let _ = writeln!(self.log, "bypass: {:?}, ECCCTRL {:#06x}", ecc_mode(), reg(ECCCTRL));
         inject(DOUBLE_READ_FAULT, word(1));
         let (result, good, data) = self.read_word(1);
         no_injection();
