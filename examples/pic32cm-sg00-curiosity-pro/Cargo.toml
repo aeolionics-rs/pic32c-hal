@@ -44,6 +44,11 @@ test = false
 bench = false
 
 [[example]]
+name = "can_echo"
+test = false
+bench = false
+
+[[example]]
 name = "dma"
 test = false
 bench = false
