@@ -92,14 +92,14 @@ unsafe extern "C" {
     fn pic32c_hal_flash_copy(from: *const u8, to: *mut u8, length: usize) -> u32;
 }
 
-/// Reads bytes of one flash word at `offset` through the SRAM routine.
+/// Reads bytes of one flash word at `address` through the SRAM routine.
 /// Returns whether they read without an uncorrectable error.
 #[cfg(target_arch = "arm")]
-pub(super) fn read_word(offset: u32, bytes: &mut [u8]) -> bool {
+pub(super) fn read_word(address: u32, bytes: &mut [u8]) -> bool {
     if bytes.is_empty() {
         return true;
     }
-    let from = (super::PFM_BASE + offset) as *const u8;
+    let from = address as *const u8;
     // SAFETY: `from` and `bytes.len()` stay inside PFM (checked by the
     // caller) and `bytes` is ours to write; the routine touches nothing
     // else but r0-r4, the stack and PRIMASK, which it puts back.
@@ -108,7 +108,7 @@ pub(super) fn read_word(offset: u32, bytes: &mut [u8]) -> bool {
 
 /// Host builds (the unit tests) never read flash.
 #[cfg(not(target_arch = "arm"))]
-pub(super) fn read_word(offset: u32, bytes: &mut [u8]) -> bool {
-    super::read_into(offset, bytes);
+pub(super) fn read_word(address: u32, bytes: &mut [u8]) -> bool {
+    super::read_into(address, bytes);
     true
 }

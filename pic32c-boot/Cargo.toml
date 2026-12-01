@@ -10,12 +10,15 @@ categories = ["embedded", "no-std"]
 publish = false
 
 [dependencies]
-# The flash the log's pages are on (pic32c-hal's `flash::Flash` implements it).
-embedded-storage = "0.3.2"
-# The same, async (AsyncNorPages): pic32c-hal's `flash::Flash<Async>`.
-embedded-storage-async = "0.4.2"
+# The boot state's store (store.rs), and the mailbox's CRC. By git until 0.1.0
+# is on crates.io.
+flashflip = { git = "https://github.com/aeolionics-rs/flashflip", rev = "993105707aeadd1d54b75d0931820509b4e5c03e" }
 # Checking an image is whole (image.rs).
 sha2 = { version = "0.11.1", default-features = false }
+
+[dev-dependencies]
+# RAM flash that loses power at any write or erase.
+flashflip = { git = "https://github.com/aeolionics-rs/flashflip", rev = "993105707aeadd1d54b75d0931820509b4e5c03e", features = ["testing"] }
 
 [lints]
 workspace = true
