@@ -15,6 +15,11 @@ test = false
 bench = false
 
 [[example]]
+name = "flash_ecc"
+test = false
+bench = false
+
+[[example]]
 name = "trng"
 test = false
 bench = false

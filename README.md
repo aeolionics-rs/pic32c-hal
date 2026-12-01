@@ -88,7 +88,9 @@ The plan is to publish to crates.io once these have stabilized.
     PORT's Secure view; the chip feature picks.
   - `flash`: program flash erase and write through the FCW, as an
     `embedded-storage` `NorFlash` (4 KiB pages, 32-byte flash words, 1 KiB
-    rows from SRAM).
+    rows from SRAM). A read that meets an uncorrectable ECC error, as a
+    write cut short by a power loss can leave, returns `Error::Ecc` instead
+    of faulting, in whichever ECC mode the fuse chose (`ecc_mode`).
   - `eth` (feature `eth`): the Ethernet MAC (Cadence GEM) as a
     `xarxa-driver` driver (embassy-net's, on xarxa), RMII to the board's
     KSZ8091, with PHY discovery and link polling over MDIO; with
@@ -523,7 +525,9 @@ The plan is to publish to crates.io once these have stabilized.
   in `target/thumbv8m.main-none-eabihf/release/examples/`. Programs: `blink`,
   `clocks`, `timer` (build with `TIMER_START=7FB3B4C0` or `FFB3B4C0` to cross
   2^31 or 2^32 within seconds), `flash` (scratch pages at the top of each
-  panel; `FLASH_NO_CACHE=1` leaves the cache off), `dma` (copies of every word size and awkward alignment, from SRAM and flash, against the CPU's copy; the executor running meanwhile; a transfer dropped part way; both controllers at once; a line written to the VCOM by DMA), `flash_async` (the async
+  panel; `FLASH_NO_CACHE=1` leaves the cache off), `flash_ecc` (reads
+  meeting single and double ECC errors made by the FCR's fault injection,
+  with ECC on if the fuse leaves the mode unlocked, and in bypass), `dma` (copies of every word size and awkward alignment, from SRAM and flash, against the CPU's copy; the executor running meanwhile; a transfer dropped part way; both controllers at once; a line written to the VCOM by DMA), `flash_async` (the async
   driver on the same pages, with a ticker task showing the executor runs
   through a panel-2 erase), `watchdog`, `gpio`
   (pulls, outputs, open drain, the buttons), `exti` (edges and levels on
