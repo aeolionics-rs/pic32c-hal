@@ -146,7 +146,7 @@ can-hal = { version = "0.4.3", git = "https://github.com/aeolionics-rs/can-hal-r
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-futures = "0.1.2"
 embedded-hal = "1.0.0"
-embassy-usb = { version = "0.6.0", default-features = false, features = ["device", "class-cdc-acm"] }
+embassy-usb = { version = "0.6.0", default-features = false, features = ["device"] }
 # The bench programs' I2C sensors, on embedded-hal-async.
 # bme280's blocking driver: its async one needs nightly Rust.
 bme280 = "0.5.1"
