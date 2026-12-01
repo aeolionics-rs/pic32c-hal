@@ -347,8 +347,11 @@ The plan is to publish to crates.io once these have stabilized.
   (with the unique ID), `can_loopback` (internal loopback, and the
   acceptance filters), `can_listen`
   (bus monitoring), `can_ping` (against an echo node; with
-  `tools/host/can_echo.py` on a Linux host) and `can_events` (the error
-  warning and bus errors, alone on CAN0), `dma`,
+  `tools/host/can_echo.py` on a Linux host), `can_events` (the error
+  warning and bus errors, alone on CAN0) and `can_echo` (a soak: each
+  classic data frame with a standard ID whose bit 10 is clear sent back
+  with it set, waiting on `AsyncReceiveEvents` beside a timer, a line of
+  counters every 10 s), `dma`,
   `uart_dma` (256-byte blocks echoed by DMA, a block at a time),
   `uart_ring` (the ring receiver, driven from the host), `spi` (in
   loopback on the mikroBUS pins, SERCOM2), `rtc` (the 32.768 kHz crystal
@@ -397,7 +400,11 @@ The plan is to publish to crates.io once these have stabilized.
   nothing on J502, `can_events`: a frame nobody acknowledges set the
   warning and went error passive (not bus-off), its acknowledgement errors
   counted (528 in 200 ms) and, once asked for, each reported, then aborted
-  `Aborted(Confirmed)`. Then
+  `Aborted(Confirmed)`. `can_echo` on a shared bus at 250 kbit/s for 9
+  hours, a Linux host sending 500 test frames a second and checking the
+  echoes: all 16,200,000 came back, in order; none failed or was dropped
+  for want of room, and it ended error-active at 0/0. The 116,922 bus errors
+  it counted were another node's error frames. Then
   `gpio`: the pulls on the empty mikroBUS socket's AN and RST both ways,
   both buttons released, LED1 reading back what it drives, the reset
   state on drop; `open_drain` (the chip's own) on PD01-PD00: low and let
