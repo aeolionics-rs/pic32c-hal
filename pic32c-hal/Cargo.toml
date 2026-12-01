@@ -57,6 +57,13 @@ time-driver-tc2 = ["time-driver"]
 # Waiting on pins through the EIC (`exti`); with `rt`, the HAL owns the EIC's
 # 16 vectors.
 exti = []
+# PIC32CM SG00: flash reads return an uncorrectable ECC error as
+# `flash::Error::Ecc` instead of faulting, with ECC left on for everything
+# else. The HAL then defines `HardFault`, the symbol cortex-m-rt's vector
+# table points at, and the application defines `pic32c_hal_hard_fault` for
+# every other fault (see `flash`). On other chips it changes nothing: the
+# PIC32CK always returns the error.
+flash-ecc-hard-fault = []
 # The Ethernet MAC as an embassy-net (xarxa) driver (`eth`), in RMII; it
 # uses embassy-time to poll the PHY, so the application needs a time driver.
 eth = ["dep:xarxa-driver", "dep:embassy-time"]

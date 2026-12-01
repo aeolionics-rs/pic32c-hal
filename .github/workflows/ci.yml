@@ -50,6 +50,8 @@ jobs:
       # The CM chips' own drivers (their DMAC, flash controllers, watchdog,
       # the GV00's clocks).
       - run: cargo test -p pic32c-hal --features pic32cm5112sg00100 --lib
+      # The SG00's checked flash reads, which make the HAL own HardFault.
+      - run: cargo test -p pic32c-hal --features pic32cm5112sg00100,flash-ecc-hard-fault --lib
       - run: cargo test -p pic32c-hal --features pic32cm6408pl10048 --lib
       - run: cargo test -p pic32c-hal --features pic32cm3204gv00064 --lib
       # The bootloader's decision (pic32c-boot), a pure function.
@@ -75,7 +77,7 @@ jobs:
             features: exti,time-driver
           - chip: pic32cm5112sg00100
             target: thumbv8m.base-none-eabi
-            features: can-hal,exti,time-driver,usb
+            features: can-hal,exti,flash-ecc-hard-fault,time-driver,usb
           - chip: pic32cm3204gv00064
             target: thumbv6m-none-eabi
             features: time-driver

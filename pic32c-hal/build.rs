@@ -174,6 +174,13 @@ fn main() {
     for cfg in &cfgs {
         println!("cargo::rustc-cfg={cfg}");
     }
+    // Flash reads that return uncorrectable ECC errors: always on the
+    // PIC32CK (FCW 03433), on the SG00 (04971) with `flash-ecc-hard-fault`.
+    let has = |cfg: &str| cfgs.iter().any(|c| c == cfg);
+    println!("cargo::rustc-check-cfg=cfg(flash_ecc_checked)");
+    if has("fcw_v1") || (has("fcw_v2") && feature("flash-ecc-hard-fault")) {
+        println!("cargo::rustc-cfg=flash_ecc_checked");
+    }
     let named: Vec<&str> = PIC32CK_TIMERS.iter().chain(PIC32CM_PL_TIMERS).copied().filter(|t| feature(&format!("time-driver-{t}"))).collect();
     let timer = match named.as_slice() {
         [] => timers.first().copied().filter(|_| feature("time-driver")),

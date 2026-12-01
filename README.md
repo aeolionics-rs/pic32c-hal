@@ -334,7 +334,12 @@ The plan is to publish to crates.io once these have stabilized.
   (the SAM D21/C21 kind, `dma_u2223`: 8 channels, descriptors in SRAM, the
   CK's `dma` API; a ring is two half-ring descriptors linked to each
   other), and `flash` on its FCW (04971: NVMOP in CTRLOP, 16-byte flash
-  words, one panel, every write pre-programmed; blocking and async), and
+  words, one panel, every write pre-programmed; blocking and async; with
+  feature `flash-ecc-hard-fault`, a read that meets an uncorrectable ECC
+  error returns `Error::Ecc` as on the CK: each flash word is copied by a
+  routine in SRAM, and the HAL's `HardFault` steps over that routine's
+  faulting load and hands every other fault to the application's
+  `pic32c_hal_hard_fault`), and
   the CK's `rtc`, `exti`, `adc` and `usb` at the SG00's addresses: the RTC's
   alarm on `RTC_CMP0` (its RTC has four lines), the EIC's one view and
   `EIC_EXTINT0`-`15`, the NMI on PD00; the ADC's AIN0-11 and the bandgap on
@@ -356,7 +361,10 @@ The plan is to publish to crates.io once these have stabilized.
   AVDD and the board's MCP1501 on VREFH, the potentiometer on PB06),
   `usb_echo` (CDC-ACM on the target Micro-AB; `tools/host/cdc_echo_test.py`
   drives it), `flash` and `flash_async`
-  (scratch pages at offsets 0x7_C000 and 0x4_0000), `i2c` (an `SHT4x`
+  (scratch pages at offsets 0x7_C000 and 0x4_0000), `flash_ecc` (reads
+  meeting ECC errors made by the FCR's fault injection, and a bad word
+  read outside the driver reaching the board's `HardFault` report; the
+  board crate builds the HAL with `flash-ecc-hard-fault`), `i2c` (an `SHT4x`
   and a BMP280 or BME280 wired to EXT1 or the mikroBUS socket; the board
   has no I2C device of its own), `gpio` (the board alone), `open_drain`
   and `nmi` (PD01 jumpered to PD00, the NMI pin: EXT1 pins 11 and 12) and

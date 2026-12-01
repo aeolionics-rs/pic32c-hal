@@ -50,9 +50,10 @@
 //! # Uncorrectable ECC errors
 //!
 //! A flash word a power cut tore part way through its write may fail its ECC
-//! check. On the PIC32CK, reads ([`ReadNorFlash::read`], blocking and async)
-//! return that as [`Error::Ecc`] instead of faulting or passing on bad data
-//! silently, as far as the FCR's ECC mode ([`ecc_mode`]) lets them see it:
+//! check. On the PIC32CK, and on the SG00 with the `flash-ecc-hard-fault`
+//! feature, reads ([`ReadNorFlash::read`], blocking and async) return that
+//! as [`Error::Ecc`] instead of faulting or passing on bad data silently, as
+//! far as the FCR's ECC mode ([`ecc_mode`]) lets them see it. On the PIC32CK:
 //!
 //! - [`EccMode::On`] (and [`EccMode::Dynamic`]): an uncorrectable error is a
 //!   bus error to the reader (DS60001795 section 31.3.12.2). Each flash word
@@ -84,9 +85,45 @@
 //! TrustZone): `CCR.BFHFNMIGN` and `CFSR`'s bus fault bits are Secure-only
 //! while `AIRCR.BFHFNMINS` is 0.
 //!
+//! ## The SG00
+//!
 //! The SG00's Cortex-M23 has neither `FAULTMASK` nor `BFHFNMIGN`, and its
-//! FCR no `INTFLAG.DERR`, so there reads are a plain copy, whatever the
-//! mode: in ECC on, an uncorrectable error is a `HardFault`.
+//! FCR no `INTFLAG.DERR`, so a bus error can't be ignored: in
+//! [`EccMode::On`] and [`EccMode::Dynamic`] an uncorrectable error is a
+//! `HardFault`. Without `flash-ecc-hard-fault`, reads are a plain copy and
+//! that `HardFault` is the application's.
+//!
+//! With the feature, the HAL owns `HardFault` and the read steps over the
+//! fault, with ECC left on for everything else:
+//!
+//! - Each flash word is read by a copy routine in SRAM (in `.data`), with
+//!   PRIMASK set. Its code is out of flash, so a fault whose stacked PC is
+//!   its load can only be that load.
+//! - The HAL's `HardFault` checks the stacked PC. At the routine's load, it
+//!   sends the routine to its error exit and returns; the read then
+//!   recovers (another word read and the FCR's cache emptied, `CTRLB.CHEINV`)
+//!   and returns [`Error::Ecc`]. Any other fault goes to the application's
+//!   handler, which it defines under this name, with cortex-m-rt's frame:
+//!
+//!   ```ignore
+//!   #[unsafe(no_mangle)]
+//!   unsafe extern "C" fn pic32c_hal_hard_fault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
+//!       loop {}
+//!   }
+//!   ```
+//!
+//!   Without it the program doesn't link (undefined symbol); with
+//!   cortex-m-rt's `#[exception] fn HardFault` as well it doesn't either
+//!   (`HardFault` defined twice), so the check is never lost silently.
+//! - In [`EccMode::Bypass`] reads are a plain copy, as on the PIC32CK. In
+//!   [`EccMode::DynamicNoBusError`] (`0b10`) an uncorrectable error raises
+//!   no bus error and the SG00 has no `DERR` to read: the read returns the
+//!   bits as they are, with no error.
+//!
+//! A driver read made from the `HardFault` handler or the NMI's would lock
+//! the core up on an uncorrectable error. The M23 has no fault address
+//! register, so the check rests on the stacked PC alone; the HAL expects to
+//! run in one security state (standard frames only).
 
 use core::future::poll_fn;
 use core::marker::PhantomData;
@@ -100,6 +137,12 @@ use crate::interrupt::InterruptExt;
 use crate::interrupt::typelevel::{self, Binding, Handler};
 pub use crate::mode::{Async, Blocking};
 use crate::{Peri, peripherals};
+
+// The module's own path: lib.rs gives this file a `path` on other chips,
+// which moves where its submodules are looked for.
+#[cfg(all(fcw_v2, flash_ecc_checked))]
+#[path = "flash/hard_fault.rs"]
+mod hard_fault;
 
 /// Where PFM starts in the memory map.
 pub const PFM_BASE: u32 = 0x0C00_0000;
@@ -155,6 +198,13 @@ const DERR: u32 = 1 << 1;
 const ECCCTRL: usize = FCR + 0x1C;
 #[cfg(fcw_v2)]
 const ECCCTRL: usize = FCR + 0x20;
+/// The SG00's FCR.CTRLB, with CHEINV (empties the FCR's cache) and PRM.
+#[cfg(all(fcw_v2, flash_ecc_checked))]
+const FCR_CTRLB: usize = FCR + 0x04;
+#[cfg(all(fcw_v2, flash_ecc_checked))]
+const CHEINV: u32 = 1 << 7;
+#[cfg(all(fcw_v2, flash_ecc_checked))]
+const PRM: u32 = 1 << 0;
 /// ECCCTRL.ECCCTL, the ECC mode.
 const ECCCTL_SHIFT: u32 = 4;
 /// The SCB's Configurable Fault Status Register.
@@ -206,8 +256,9 @@ pub enum Error {
     /// write-protected target, `SECERR` 0x80, `WRERR` 0x2000, …).
     Failed(u32),
     /// A read met an uncorrectable ECC (or parity) error, as a word whose
-    /// write a power cut interrupted may hold (PIC32CK only); see the
-    /// [module docs](self#uncorrectable-ecc-errors).
+    /// write a power cut interrupted may hold (PIC32CK; SG00 with the
+    /// `flash-ecc-hard-fault` feature); see the [module
+    /// docs](self#uncorrectable-ecc-errors).
     Ecc,
 }
 
@@ -469,7 +520,7 @@ pub fn ecc_mode() -> EccMode {
 
 /// The pieces of a read of `length` bytes at `offset`, as (start from
 /// `offset`, length): none crosses a flash word, so an error names one word.
-#[cfg(fcw_v1)]
+#[cfg(flash_ecc_checked)]
 fn chunks(offset: usize, length: usize) -> impl Iterator<Item = (usize, usize)> {
     let mut start = 0;
     core::iter::from_fn(move || {
@@ -485,16 +536,16 @@ fn chunks(offset: usize, length: usize) -> impl Iterator<Item = (usize, usize)> 
 
 /// Another flash word of the same page as the one at `offset`, to read in
 /// place of it.
-#[cfg(fcw_v1)]
+#[cfg(flash_ecc_checked)]
 fn other_word(offset: u32) -> u32 {
-    #[expect(clippy::cast_possible_truncation, reason = "a flash word is 32 bytes")]
+    #[expect(clippy::cast_possible_truncation, reason = "a flash word is 16 or 32 bytes")]
     let word = WORD_SIZE as u32;
     (offset & !(word - 1)) ^ (2 * word)
 }
 
 /// Reads `bytes.len()` bytes at `offset` (inside PFM, checked by the
 /// caller), returning an uncorrectable ECC error as [`Error::Ecc`].
-#[cfg(fcw_v1)]
+#[cfg(flash_ecc_checked)]
 fn read_checked(offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
     if ecc_mode() == EccMode::Bypass {
         read_into(offset, bytes);
@@ -535,16 +586,33 @@ fn read_word(offset: u32, bytes: &mut [u8]) -> bool {
 }
 
 /// After an error at `offset`: the FCR holds the word in its read buffer,
-/// tagged, and the CMCC may hold the bad data. Reading another word replaces
-/// the buffer, and the CMCC is emptied, so the next read of the word goes to
-/// the flash.
-#[cfg(fcw_v1)]
+/// tagged, and a cache (the PIC32CK's CMCC, the SG00's FCR cache) may hold
+/// the bad data. Reading another word replaces the buffer, and the cache is
+/// emptied, so the next read of the word goes to the flash.
+#[cfg(flash_ecc_checked)]
 fn recover(offset: u32) {
+    // On the SG00 the FCR's cache goes first too, so the other word is read
+    // from the flash, through the read buffer, and not from the cache.
+    #[cfg(fcw_v2)]
+    invalidate_fcr_cache();
     // Whether this one reads cleanly doesn't matter.
     let _ = read_word(other_word(offset), &mut [0; 4]);
     #[cfg(cmcc)]
     crate::cache::invalidate();
+    #[cfg(fcw_v2)]
+    invalidate_fcr_cache();
 }
+
+/// The SG00's FCR cache emptied (`CTRLB.CHEINV`), leaving `CTRLB.PRM` (set
+/// to request a power mode change) as written 0.
+#[cfg(all(fcw_v2, flash_ecc_checked))]
+fn invalidate_fcr_cache() {
+    write(FCR_CTRLB, (read(FCR_CTRLB) & !PRM) | CHEINV);
+}
+
+/// The SG00's read of one flash word, through the SRAM routine.
+#[cfg(all(fcw_v2, flash_ecc_checked))]
+use hard_fault::read_word;
 
 /// Runs `f` at priority -1 (`FAULTMASK`: every interrupt masked) with
 /// `CCR.BFHFNMIGN` set, so a precise data bus error is ignored instead of
@@ -586,9 +654,10 @@ fn with_bus_errors_ignored<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The SG00 can't catch an uncorrectable error (see the [module
-/// docs](self#uncorrectable-ecc-errors)): a plain copy.
-#[cfg(fcw_v2)]
+/// The SG00 without `flash-ecc-hard-fault` can't catch an uncorrectable
+/// error (see the [module docs](self#uncorrectable-ecc-errors)): a plain
+/// copy.
+#[cfg(all(fcw_v2, not(flash_ecc_checked)))]
 #[expect(clippy::unnecessary_wraps, reason = "the PIC32CK's returns errors")]
 fn read_checked(offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
     read_into(offset, bytes);
@@ -702,13 +771,13 @@ mod tests {
         assert_eq!(plan[3..], [(Operation::QuadWrite, 2 * w + 1024)]);
     }
 
-    #[cfg(fcw_v1)]
+    #[cfg(flash_ecc_checked)]
     fn pieces(offset: usize, length: usize) -> Vec<(usize, usize)> {
         chunks(offset, length).collect()
     }
 
     #[test]
-    #[cfg(fcw_v1)]
+    #[cfg(flash_ecc_checked)]
     fn reads_go_by_flash_word() {
         let w = WORD_SIZE;
         assert_eq!(pieces(0, 0), []);
@@ -723,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(fcw_v1)]
+    #[cfg(flash_ecc_checked)]
     fn pieces_cover_the_read_and_stay_in_a_word() {
         let w = WORD_SIZE;
         for offset in 0..2 * w {
@@ -741,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(fcw_v1)]
+    #[cfg(flash_ecc_checked)]
     fn the_other_word_is_in_the_same_page() {
         let w = u32::try_from(WORD_SIZE).unwrap();
         let page = u32::try_from(PAGE_SIZE).unwrap();
