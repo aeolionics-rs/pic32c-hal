@@ -107,6 +107,8 @@ pub mod gpio;
 #[cfg(any(sercom_v6, sercom_v1, sercom_v0))]
 pub mod i2c;
 pub mod mode;
+#[cfg(pic32ck)]
+pub mod ram;
 #[cfg(any(rtc_v3, rtc_v0))]
 pub mod rtc;
 pub mod sercom;

@@ -15,6 +15,15 @@
 #![no_std]
 
 pub mod clocks;
+
+/// pic32c-boot's mailbox between its bootloader and the program it boots:
+/// SRAM's top 64 bytes, which `memory.x` leaves out of RAM.
+pub const MAILBOX: usize = 0x2008_0000 - 64;
+
+/// pic32c-boot's table of the routines its reference bootloader exports to the
+/// program it boots (`pic32c_boot::api`): the last 32 bytes of BFM's Lower
+/// Boot region.
+pub const BOOT_API: usize = 0x0800_FFE0;
 pub mod time;
 pub mod uart;
 

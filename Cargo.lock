@@ -857,6 +857,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "flashflip"
+version = "0.1.0"
+source = "git+https://github.com/aeolionics-rs/flashflip?rev=993105707aeadd1d54b75d0931820509b4e5c03e#993105707aeadd1d54b75d0931820509b4e5c03e"
+
+[[package]]
+name = "flashflip-embedded-storage"
+version = "0.1.0"
+source = "git+https://github.com/aeolionics-rs/flashflip?rev=993105707aeadd1d54b75d0931820509b4e5c03e#993105707aeadd1d54b75d0931820509b4e5c03e"
+dependencies = [
+ "embedded-storage",
+ "embedded-storage-async",
+ "flashflip",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1274,8 +1289,7 @@ dependencies = [
 name = "pic32c-boot"
 version = "0.1.0"
 dependencies = [
- "embedded-storage",
- "embedded-storage-async",
+ "flashflip",
  "sha2",
 ]
 
@@ -1324,6 +1338,7 @@ version = "0.1.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
+ "flashflip-embedded-storage",
  "panic-halt",
  "pic32c-boot",
  "pic32c-hal",
@@ -1355,6 +1370,7 @@ dependencies = [
  "embedded-io-async",
  "embedded-storage",
  "embedded-storage-async",
+ "flashflip-embedded-storage",
  "getrandom 0.4.3",
  "heapless 0.9.4",
  "p256",

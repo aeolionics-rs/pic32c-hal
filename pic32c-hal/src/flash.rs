@@ -47,6 +47,20 @@
 //! PFM write protection (PWP) is the application's to set; it is off out of
 //! reset.
 //!
+//! # Boot flash
+//!
+//! On the PIC32CK, [`Flash::new_blocking_boot`] and [`Flash::new_boot`]
+//! reach BFM instead (offsets from [`BFM_BASE`], [`BFM_SIZE`] bytes): 16
+//! pages in each panel, the Lower Boot region (where the boot ROM starts the
+//! CPU) then the Upper Boot region, each in whichever panel SWAP.BFSWAP
+//! gives it (DS60001795 section 31.2.17; out of reset, panel 1 holds Lower
+//! Boot unless the panels' boot sequence numbers say otherwise). A BFM
+//! region stalls with the rest of its panel: writing it stalls reads from
+//! that panel's PFM too, and erasing it every flash read while anything reads
+//! the panel. Every BFM page is write-protected out of reset;
+//! [`Flash::protect_boot_pages`] sets which, and can lock them until the next
+//! reset.
+//!
 //! # Uncorrectable ECC errors
 //!
 //! A flash word a power cut tore part way through its write may fail its ECC
@@ -146,6 +160,18 @@ mod hard_fault;
 
 /// Where PFM starts in the memory map.
 pub const PFM_BASE: u32 = 0x0C00_0000;
+/// Where boot flash (BFM) starts in the memory map: the Lower Boot region,
+/// then the Upper Boot region.
+#[cfg(fcw_v1)]
+pub const BFM_BASE: u32 = 0x0800_0000;
+/// BFM: 16 pages in each panel, the Lower Boot region's then the Upper
+/// Boot region's.
+#[cfg(fcw_v1)]
+pub const BFM_SIZE: usize = 2 * BFM_REGION_SIZE;
+/// Each of BFM's two regions: offsets from here are in the Upper Boot
+/// region.
+#[cfg(fcw_v1)]
+pub const BFM_REGION_SIZE: usize = 16 * PAGE_SIZE;
 /// The erase unit.
 pub const PAGE_SIZE: usize = 4096;
 /// The largest single write, from SRAM.
@@ -182,6 +208,14 @@ const KEY: usize = STATUS + 0x04;
 const ADDR: usize = STATUS + 0x08;
 const SRCADDR: usize = STATUS + 0x0C;
 const DATA: usize = STATUS + 0x10;
+/// The PIC32CK's Lower and Upper BFM Write Protect registers.
+#[cfg(fcw_v1)]
+const LBWP: usize = FCW + 0x6C;
+#[cfg(fcw_v1)]
+const UBWP: usize = FCW + 0x70;
+/// LBWP/UBWP.LOCK: the register can't change again until reset.
+#[cfg(fcw_v1)]
+const BWP_LOCK: u32 = 1 << 31;
 /// CTRLOP.PREPG: pre-program each write.
 #[cfg(fcw_v2)]
 const PREPG: u32 = 1 << 7;
@@ -218,6 +252,10 @@ const BFARVALID: u32 = 1 << 15;
 
 /// KEY: the unlock code with WRKEY, which unlocks NVMOP for one operation.
 const WRKEY: u32 = 0x91C3_2C01;
+/// KEY: the unlock code with CFGKEY, which unlocks the configuration
+/// registers (the write protection among them) until KEY is written again.
+#[cfg(fcw_v1)]
+const CFGKEY: u32 = 0x91C3_2C04;
 /// MUTEX: LOCK with OWNER 1, the CPU.
 const MUTEX_CPU: u32 = 0b011;
 const MUTEX_MASK: u32 = 0b111;
@@ -260,6 +298,9 @@ pub enum Error {
     /// `flash-ecc-hard-fault` feature); see the [module
     /// docs](self#uncorrectable-ecc-errors).
     Ecc,
+    /// A write protection register kept its old value: its lock is set
+    /// until the next reset.
+    Locked,
 }
 
 impl NorFlashError for Error {
@@ -267,7 +308,7 @@ impl NorFlashError for Error {
         match self {
             Self::NotAligned => NorFlashErrorKind::NotAligned,
             Self::OutOfBounds => NorFlashErrorKind::OutOfBounds,
-            Self::Busy | Self::Failed(_) | Self::Ecc => NorFlashErrorKind::Other,
+            Self::Busy | Self::Failed(_) | Self::Ecc | Self::Locked => NorFlashErrorKind::Other,
         }
     }
 }
@@ -348,9 +389,11 @@ impl Handler<typelevel::FCW> for InterruptHandler {
     }
 }
 
-/// PFM, through the FCW: [`Blocking`] waits on each operation by polling,
-/// [`Async`] on the FCW's interrupt.
+/// PFM, or on the PIC32CK BFM, through the FCW: [`Blocking`] waits on each
+/// operation by polling, [`Async`] on the FCW's interrupt.
 pub struct Flash<'d, M = Blocking> {
+    /// Where offset 0 is: [`PFM_BASE`] or [`BFM_BASE`].
+    base: u32,
     capacity: usize,
     _fcw: Peri<'d, peripherals::FCW>,
     _mode: PhantomData<M>,
@@ -362,7 +405,24 @@ impl<'d> Flash<'d, Blocking> {
     #[must_use]
     pub fn new_blocking(fcw: Peri<'d, peripherals::FCW>) -> Self {
         Self {
+            base: PFM_BASE,
             capacity: crate::FLASH_SIZE,
+            _fcw: fcw,
+            _mode: PhantomData,
+        }
+    }
+
+    /// The chip's BFM ([`BFM_SIZE`] bytes), offsets from [`BFM_BASE`]. Its
+    /// pages are write-protected out of reset: see
+    /// [`protect_boot_pages`](Flash::protect_boot_pages). The bootloader's
+    /// code is the caller's to keep clear of, as is the BFM region it runs
+    /// from: erasing a page there stalls every flash read until it ends.
+    #[cfg(fcw_v1)]
+    #[must_use]
+    pub fn new_blocking_boot(fcw: Peri<'d, peripherals::FCW>) -> Self {
+        Self {
+            base: BFM_BASE,
+            capacity: BFM_SIZE,
             _fcw: fcw,
             _mode: PhantomData,
         }
@@ -374,17 +434,54 @@ impl<'d> Flash<'d, Async> {
     /// [`InterruptHandler`]). Erasing or writing the code that runs, or data
     /// in use, is the caller's to avoid.
     #[must_use]
-    pub fn new(fcw: Peri<'d, peripherals::FCW>, _irqs: impl Binding<typelevel::FCW, InterruptHandler>) -> Self {
+    pub fn new(fcw: Peri<'d, peripherals::FCW>, irqs: impl Binding<typelevel::FCW, InterruptHandler>) -> Self {
+        Self::new_at(fcw, irqs, PFM_BASE, crate::FLASH_SIZE)
+    }
+
+    /// The chip's BFM, waiting on the FCW's interrupt: as
+    /// [`Flash::new_blocking_boot`].
+    #[cfg(fcw_v1)]
+    #[must_use]
+    pub fn new_boot(fcw: Peri<'d, peripherals::FCW>, irqs: impl Binding<typelevel::FCW, InterruptHandler>) -> Self {
+        Self::new_at(fcw, irqs, BFM_BASE, BFM_SIZE)
+    }
+
+    fn new_at(fcw: Peri<'d, peripherals::FCW>, _irqs: impl Binding<typelevel::FCW, InterruptHandler>, base: u32, capacity: usize) -> Self {
         write(INTENCLR, DONE | ERRORS);
         let irq = crate::interrupt::FCW;
         irq.unpend();
         // SAFETY: the handler only masks the FCW's interrupt and wakes.
         unsafe { irq.enable() };
-        Self {
-            capacity: crate::FLASH_SIZE,
-            _fcw: fcw,
-            _mode: PhantomData,
-        }
+        Self { base, capacity, _fcw: fcw, _mode: PhantomData }
+    }
+}
+
+#[cfg(fcw_v1)]
+impl<M> Flash<'_, M> {
+    /// Sets BFM's write protection (DS60001795 section 31.2.14.2): a bit set
+    /// in `lower` or `upper` protects that page (0 to 15) of the Lower or
+    /// Upper Boot region from erase and write. Out of reset every page is
+    /// protected, unlocked. With `lock`, neither register changes again
+    /// until the next reset.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Locked`] if a register was locked already and kept its old
+    /// value.
+    pub fn protect_boot_pages(&mut self, lower: u16, upper: u16, lock: bool) -> Result<(), Error> {
+        let lock = if lock { BWP_LOCK } else { 0 };
+        while read(STATUS) & STATUS_BUSY != 0 {}
+        write(KEY, CFGKEY);
+        write(LBWP, u32::from(lower) | lock);
+        write(UBWP, u32::from(upper) | lock);
+        write(KEY, 0);
+        // As asked, and locked if asked: a register locked already with the
+        // same pages is as good.
+        let took = |register, pages: u16| {
+            let now = read(register);
+            now & 0xFFFF == u32::from(pages) && now & lock == lock
+        };
+        if took(LBWP, lower) && took(UBWP, upper) { Ok(()) } else { Err(Error::Locked) }
     }
 }
 
@@ -479,10 +576,10 @@ fn from_sram(bytes: &[u8]) -> bool {
     SRAM.contains(&(bytes.as_ptr() as usize)) && (bytes.as_ptr() as usize).is_multiple_of(4)
 }
 
-fn read_into(offset: u32, bytes: &mut [u8]) {
-    let start = (PFM_BASE + offset) as *const u8;
+fn read_into(address: u32, bytes: &mut [u8]) {
+    let start = address as *const u8;
     for (i, byte) in bytes.iter_mut().enumerate() {
-        // SAFETY: inside PFM, checked by the caller.
+        // SAFETY: inside PFM or BFM, checked by the caller.
         *byte = unsafe { read_volatile(start.add(i)) };
     }
 }
@@ -534,26 +631,26 @@ fn chunks(offset: usize, length: usize) -> impl Iterator<Item = (usize, usize)> 
     })
 }
 
-/// Another flash word of the same page as the one at `offset`, to read in
+/// Another flash word of the same page as the one at `address`, to read in
 /// place of it.
 #[cfg(flash_ecc_checked)]
-fn other_word(offset: u32) -> u32 {
+fn other_word(address: u32) -> u32 {
     #[expect(clippy::cast_possible_truncation, reason = "a flash word is 16 or 32 bytes")]
     let word = WORD_SIZE as u32;
-    (offset & !(word - 1)) ^ (2 * word)
+    (address & !(word - 1)) ^ (2 * word)
 }
 
-/// Reads `bytes.len()` bytes at `offset` (inside PFM, checked by the
-/// caller), returning an uncorrectable ECC error as [`Error::Ecc`].
+/// Reads `bytes.len()` bytes at `address` (inside PFM or BFM, checked by
+/// the caller), returning an uncorrectable ECC error as [`Error::Ecc`].
 #[cfg(flash_ecc_checked)]
-fn read_checked(offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
+fn read_checked(address: u32, bytes: &mut [u8]) -> Result<(), Error> {
     if ecc_mode() == EccMode::Bypass {
-        read_into(offset, bytes);
+        read_into(address, bytes);
         return Ok(());
     }
-    for (start, length) in chunks(offset as usize, bytes.len()) {
-        #[expect(clippy::cast_possible_truncation, reason = "inside PFM, checked by the caller")]
-        let at = offset + start as u32;
+    for (start, length) in chunks(address as usize, bytes.len()) {
+        #[expect(clippy::cast_possible_truncation, reason = "inside PFM or BFM, checked by the caller")]
+        let at = address + start as u32;
         if !read_word(at, &mut bytes[start..start + length]) {
             recover(at);
             return Err(Error::Ecc);
@@ -565,14 +662,14 @@ fn read_checked(offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
 /// Reads bytes of one flash word, with bus errors ignored. Returns whether
 /// they read without an uncorrectable error.
 #[cfg(fcw_v1)]
-fn read_word(offset: u32, bytes: &mut [u8]) -> bool {
+fn read_word(address: u32, bytes: &mut [u8]) -> bool {
     with_bus_errors_ignored(|| {
         // Only this read may set these while interrupts are masked; an older
         // record of a bus error the fault handler left behind goes.
         write(SCB_CFSR, PRECISERR | BFARVALID);
         write(FCR_INTFLAG, DERR);
         cortex_m::asm::dsb();
-        read_into(offset, bytes);
+        read_into(address, bytes);
         // The loads complete before the flags are read.
         cortex_m::asm::dsb();
         let bus_error = read(SCB_CFSR) & PRECISERR != 0;
@@ -585,18 +682,18 @@ fn read_word(offset: u32, bytes: &mut [u8]) -> bool {
     })
 }
 
-/// After an error at `offset`: the FCR holds the word in its read buffer,
+/// After an error at `address`: the FCR holds the word in its read buffer,
 /// tagged, and a cache (the PIC32CK's CMCC, the SG00's FCR cache) may hold
 /// the bad data. Reading another word replaces the buffer, and the cache is
 /// emptied, so the next read of the word goes to the flash.
 #[cfg(flash_ecc_checked)]
-fn recover(offset: u32) {
+fn recover(address: u32) {
     // On the SG00 the FCR's cache goes first too, so the other word is read
     // from the flash, through the read buffer, and not from the cache.
     #[cfg(fcw_v2)]
     invalidate_fcr_cache();
     // Whether this one reads cleanly doesn't matter.
-    let _ = read_word(other_word(offset), &mut [0; 4]);
+    let _ = read_word(other_word(address), &mut [0; 4]);
     #[cfg(cmcc)]
     crate::cache::invalidate();
     #[cfg(fcw_v2)]
@@ -659,8 +756,8 @@ fn with_bus_errors_ignored<R>(f: impl FnOnce() -> R) -> R {
 /// copy.
 #[cfg(all(fcw_v2, not(flash_ecc_checked)))]
 #[expect(clippy::unnecessary_wraps, reason = "the PIC32CK's returns errors")]
-fn read_checked(offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
-    read_into(offset, bytes);
+fn read_checked(address: u32, bytes: &mut [u8]) -> Result<(), Error> {
+    read_into(address, bytes);
     Ok(())
 }
 
@@ -673,7 +770,7 @@ impl ReadNorFlash for Flash<'_, Blocking> {
 
     fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
         check(offset, bytes.len(), 1, self.capacity)?;
-        read_checked(offset, bytes)
+        read_checked(self.base + offset, bytes)
     }
 
     fn capacity(&self) -> usize {
@@ -689,7 +786,7 @@ impl NorFlash for Flash<'_, Blocking> {
         let length = to.checked_sub(from).ok_or(Error::OutOfBounds)? as usize;
         check(from, length, PAGE_SIZE, self.capacity)?;
         for page in (from..to).step_by(PAGE_SIZE) {
-            run_blocking(Operation::PageErase, PFM_BASE + page, || {})?;
+            run_blocking(Operation::PageErase, self.base + page, || {})?;
         }
         Ok(())
     }
@@ -698,8 +795,8 @@ impl NorFlash for Flash<'_, Blocking> {
         check(offset, bytes.len(), WORD_SIZE, self.capacity)?;
         for step in steps(offset as usize, bytes.len(), from_sram(bytes)) {
             let data = &bytes[step.start..step.start + step.length];
-            #[expect(clippy::cast_possible_truncation, reason = "inside PFM, checked above")]
-            let address = PFM_BASE + offset + step.start as u32;
+            #[expect(clippy::cast_possible_truncation, reason = "inside the flash, checked above")]
+            let address = self.base + offset + step.start as u32;
             run_blocking(step.operation, address, || load(step, data))?;
         }
         Ok(())
@@ -712,7 +809,7 @@ impl embedded_storage_async::nor_flash::ReadNorFlash for Flash<'_, Async> {
     #[expect(clippy::unused_async_trait_impl, reason = "the trait's; reads are plain memory reads")]
     async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), Error> {
         check(offset, bytes.len(), 1, self.capacity)?;
-        read_checked(offset, bytes)
+        read_checked(self.base + offset, bytes)
     }
 
     fn capacity(&self) -> usize {
@@ -728,7 +825,7 @@ impl embedded_storage_async::nor_flash::NorFlash for Flash<'_, Async> {
         let length = to.checked_sub(from).ok_or(Error::OutOfBounds)? as usize;
         check(from, length, PAGE_SIZE, self.capacity)?;
         for page in (from..to).step_by(PAGE_SIZE) {
-            run_async(Operation::PageErase, PFM_BASE + page, || {}).await?;
+            run_async(Operation::PageErase, self.base + page, || {}).await?;
         }
         Ok(())
     }
@@ -737,8 +834,8 @@ impl embedded_storage_async::nor_flash::NorFlash for Flash<'_, Async> {
         check(offset, bytes.len(), WORD_SIZE, self.capacity)?;
         for step in steps(offset as usize, bytes.len(), from_sram(bytes)) {
             let data = &bytes[step.start..step.start + step.length];
-            #[expect(clippy::cast_possible_truncation, reason = "inside PFM, checked above")]
-            let address = PFM_BASE + offset + step.start as u32;
+            #[expect(clippy::cast_possible_truncation, reason = "inside the flash, checked above")]
+            let address = self.base + offset + step.start as u32;
             run_async(step.operation, address, || load(step, data)).await?;
         }
         Ok(())
