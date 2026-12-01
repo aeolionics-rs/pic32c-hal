@@ -18,6 +18,11 @@
 //! Flash with pyOCD and Microchip's PIC32CM-SG00_DFP pack, which runs the
 //! boot ROM's handshake; the board's on-board debugger must be in CMSIS-DAP
 //! mode.
+//!
+//! pic32c-hal is built with `flash-ecc-hard-fault`, so flash reads return an
+//! uncorrectable ECC error as `Error::Ecc` and pic32c-hal owns `HardFault`;
+//! every other fault goes to this crate's `pic32c_hal_hard_fault`, which
+//! reports where it happened on the virtual COM port and stops.
 
 #![no_std]
 
@@ -28,6 +33,22 @@ use pic32c_hal::clocks::{self, Xosc};
 use pic32c_hal::mode::Blocking;
 use pic32c_hal::uart::{self, Uart};
 use pic32c_hal::{Peri, peripherals};
+
+/// Every `HardFault` but the flash driver's own (pic32c-hal's
+/// `flash-ecc-hard-fault`): reports the stacked PC, LR and xPSR on the
+/// virtual COM port (taking SERCOM4 over from any [`Log`]) and stops.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pic32c_hal_hard_fault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
+    use core::fmt::Write;
+    // SAFETY: nothing else runs from here on, so the log's SERCOM and pins
+    // are this handler's.
+    let (sercom, tx, rx) = unsafe { (peripherals::SERCOM4::steal(), peripherals::PD19::steal(), peripherals::PD20::steal()) };
+    let mut log = Log::init(sercom, tx, rx);
+    let _ = writeln!(log, "\nHardFault: PC {:#010x} LR {:#010x} xPSR {:#010x}", frame.pc(), frame.lr(), frame.xpsr());
+    log.flush();
+    #[expect(clippy::empty_loop, reason = "stopped for the debugger, as cortex-m-rt's HardFault_")]
+    loop {}
+}
 
 /// The CPU's rate after [`init`].
 pub const CPU_HZ: u32 = 72_000_000;
