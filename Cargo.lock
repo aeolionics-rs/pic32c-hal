@@ -859,12 +859,14 @@ dependencies = [
 [[package]]
 name = "flashflip"
 version = "0.1.0"
-source = "git+https://github.com/aeolionics-rs/flashflip?rev=993105707aeadd1d54b75d0931820509b4e5c03e#993105707aeadd1d54b75d0931820509b4e5c03e"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "398ce9fab95b97350e76e46f06a12a7159624195e6e80f88af0df8351c316ba9"
 
 [[package]]
 name = "flashflip-embedded-storage"
 version = "0.1.0"
-source = "git+https://github.com/aeolionics-rs/flashflip?rev=993105707aeadd1d54b75d0931820509b4e5c03e#993105707aeadd1d54b75d0931820509b4e5c03e"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d725a3a3258852d9927a444b4a6fbcc28cb221dcdb798ac4cf18cfcab00f639"
 dependencies = [
  "embedded-storage",
  "embedded-storage-async",
@@ -1557,9 +1559,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs1"

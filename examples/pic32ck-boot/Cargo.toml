@@ -23,9 +23,8 @@ cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
 panic-halt = "1.0.0"
 pic32c-hal = { path = "../../pic32c-hal" }
 pic32c-boot = { path = "../../pic32c-boot" }
-# The boot state's pages on pic32c-hal's flash. By git until 0.1.0 is on
-# crates.io.
-flashflip-embedded-storage = { git = "https://github.com/aeolionics-rs/flashflip", rev = "993105707aeadd1d54b75d0931820509b4e5c03e" }
+# The boot state's pages on pic32c-hal's flash.
+flashflip-embedded-storage = "0.1.0"
 
 [lints]
 workspace = true
