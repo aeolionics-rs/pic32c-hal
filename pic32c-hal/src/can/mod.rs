@@ -689,13 +689,30 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
         let now = C::now();
         self.state.with(|inner| {
             // Take in what has finished, so that a buffer the controller has
-            // freed has no transmission left unfinished in it.
-            inner.handle(regs, &now);
-            let txfqs = r.txfqs.read();
-            if inner.outstanding.is_full() || txfqs & TXFQS_TFQF != 0 {
-                return Err(TryTransmitError::Full);
+            // freed has no transmission left unfinished in it. One that
+            // finishes after `handle` reads the buffers' state and before
+            // TXFQS is read, a cancellation say, is still unfinished here:
+            // requesting a transmission in its buffer would reset its flags,
+            // and the next to finish there would be taken for it. So a buffer
+            // is used only once nothing unfinished is left in it, handling
+            // again until then. Each pass takes in what had finished, and
+            // only a buffer still pending can finish meanwhile.
+            let mut chosen = None;
+            for _ in 0..=MAILBOXES {
+                inner.handle(regs, &now);
+                let txfqs = r.txfqs.read();
+                if inner.outstanding.is_full() || txfqs & TXFQS_TFQF != 0 {
+                    return Err(TryTransmitError::Full);
+                }
+                let mailbox = ((txfqs >> TXFQS_TFQPI_SHIFT) & TXFQS_TFQPI_MASK) as u8;
+                if !inner.outstanding.unfinished().any(|unfinished| unfinished == mailbox) {
+                    chosen = Some(mailbox);
+                    break;
+                }
             }
-            let mailbox = ((txfqs >> TXFQS_TFQPI_SHIFT) & TXFQS_TFQPI_MASK) as u8;
+            let Some(mailbox) = chosen else {
+                return Err(TryTransmitError::Full);
+            };
             let mut element = frame::encode(frame);
             element.h1 |= T1_EFC | (u32::from(mailbox) << H1_MM_SHIFT);
             state::write_element(regs.ram(), usize::from(mailbox), &element);
