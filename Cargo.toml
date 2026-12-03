@@ -10,6 +10,10 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 
+[workspace.lints.cargo]
+# Fail the build, not warn, on a dependency a library never uses.
+unused_dependencies = "deny"
+
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 

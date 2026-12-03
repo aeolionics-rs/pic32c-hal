@@ -88,6 +88,9 @@ jobs:
         env:
           EMBASSY_REV: ${{ inputs.embassy-rev }}
         run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
+      # The chip alone, no other feature: with cargo's unused_dependencies lint denied in Cargo.toml, this fails on a
+      # dependency that only some chips or optional features use and that isn't optional.
+      - run: cargo check -p pic32c-hal --target ${{ matrix.target }} --features ${{ matrix.chip }}
       - run: cargo clippy -p pic32c-hal --target ${{ matrix.target }} --features ${{ matrix.chip }},rt,unstable-pac,${{ matrix.features }} -- -D warnings
       # The PIC32CK's TRNG as embassy-crypto's driver, in both constructions.
       - if: startsWith(matrix.chip, 'pic32ck')
