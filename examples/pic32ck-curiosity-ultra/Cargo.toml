@@ -260,8 +260,8 @@ x25519-dalek = { version = "3.0.0", default-features = false, features = ["stati
 # What the examples use.
 [dev-dependencies]
 pic32c-boot = { path = "../../pic32c-boot" }
-# boot_log's store on pic32c-hal's flash. By git until 0.1.0 is on crates.io.
-flashflip-embedded-storage = { git = "https://github.com/aeolionics-rs/flashflip", rev = "993105707aeadd1d54b75d0931820509b4e5c03e" }
+# boot_log's store on pic32c-hal's flash.
+flashflip-embedded-storage = "0.1.0"
 embassy-embedded-hal = "0.6.0"
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-futures = "0.1.2"
