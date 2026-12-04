@@ -9,7 +9,7 @@
 //!
 //! 1. checks the image at the start of each panel ([`pic32c_boot::image::check`]);
 //! 2. after a software reset, takes the application's request from the mailbox
-//!    ([`pic32c_boot::mailbox`], SRAM's top 64 bytes), read with SRAM's ECC checks off, and
+//!    ([`pic32c_boot::mailbox`], SRAM's top 64 bytes), which may not have been written, and
 //!    empties the mailbox (after any reset, so it's always written once the bootloader has run);
 //! 3. opens the boot state ([`pic32c_boot::store`]) on the top two pages of BFM's Upper Boot
 //!    region, in the other panel from the one it runs from, so writing there stalls nothing it
@@ -134,8 +134,8 @@ fn main() -> ! {
     let images = &images[..found];
 
     // The application's request, if it reset the part to ask. The mailbox may never have been
-    // written since power-on (a debugger's reset is a software reset too), so it's read with
-    // SRAM's ECC checks off, and emptied after any reset.
+    // written since power-on (a debugger's reset is a software reset too), so it's read as such
+    // (`ram::read_without_ecc`), and emptied after any reset.
     let cause = reset_cause();
     let mut words = mailbox::EMPTY;
     // SAFETY: the mailbox, SRAM that nothing else uses.
