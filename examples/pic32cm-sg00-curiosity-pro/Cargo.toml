@@ -142,7 +142,7 @@ pic32c-hal = { path = "../../pic32c-hal", features = ["can-hal", "exti", "flash-
 # What the examples use.
 [dev-dependencies]
 # Our fork's `aeolionics` branch, as pic32c-hal's `can-hal` feature takes it.
-can-hal = { version = "0.4.3", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false }
+can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-futures = "0.1.2"
 embedded-hal = "1.0.0"
