@@ -94,7 +94,7 @@ defmt = ["dep:defmt", "embassy-hal-internal/defmt", "can-common?/defmt"]
 can-common = { version = "0.1.0", git = "https://github.com/aeolionics-rs/can-common", optional = true }
 # Our fork's `aeolionics` branch, for confirmed transmission, recovery and
 # statistics.
-can-hal = { version = "0.4.3", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false, features = ["async"], optional = true }
+can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false, features = ["async"], optional = true }
 cortex-m = "0.7.7"
 cortex-m-rt = { version = "0.7.5", optional = true }
 critical-section = "1.2.0"

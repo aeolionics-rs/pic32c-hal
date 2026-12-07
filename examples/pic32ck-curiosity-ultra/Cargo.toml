@@ -279,7 +279,7 @@ embedded-storage-async = "0.4.2"
 pic32c-hal = { path = "../../pic32c-hal", features = ["can-hal", "eth", "exti", "rt", "time-driver", "usb", "usbhs", "unstable-pac"] }
 panic-halt = "1.0.0"
 # Our fork's `aeolionics` branch, as pic32c-hal's `can-hal` feature takes it.
-can-hal = { version = "0.4.3", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false }
+can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false }
 embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "icmp-ping-reply", "ipv4", "ipv6", "medium-ethernet", "multicast", "slaac", "tcp", "tcp-listener", "udp"] }
 # The stack's tables are fixed at build time by xarxa's features (its
 # defaults: 4 TCP sockets, 2 listeners, 4 UDP sockets, 4 addresses a
