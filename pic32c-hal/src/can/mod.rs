@@ -426,8 +426,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
             inner.report_bus_errors = config.bus_errors;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
-            inner.bus_state = BusState::ErrorActive;
-            inner.forget_warning();
+            inner.forget_bus_state();
         });
         Ok(())
     }
@@ -463,8 +462,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
             inner.report_bus_errors = config.bus_errors;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
-            inner.bus_state = BusState::ErrorActive;
-            inner.forget_warning();
+            inner.forget_bus_state();
         });
         self.set_filter_lists(lists);
         configure(r, self.regs.ram(), config, lists);
