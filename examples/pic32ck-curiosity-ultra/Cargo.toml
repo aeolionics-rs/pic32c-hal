@@ -198,6 +198,11 @@ test = false
 bench = false
 
 [[example]]
+name = "can_events"
+test = false
+bench = false
+
+[[example]]
 name = "soak"
 test = false
 bench = false

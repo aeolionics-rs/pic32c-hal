@@ -17,9 +17,9 @@ use crate::can::registers::{
     self, IR_PEA, IR_PED, IR_RF0L, IR_TOO, PSR_BO, PSR_DLEC_SHIFT, PSR_EP, PSR_EW, PSR_LEC_SHIFT, RX_FIFO, RXFS_FFL_MASK, RXFS_FGI_MASK, RXFS_FGI_SHIFT, Ram, Reg, RegisterBlock, Regs, TX_EVENTS, TXEFS_EFFL_MASK, TXEFS_EFGI_MASK, TXEFS_EFGI_SHIFT,
 };
 use crate::can::{ChannelFrame, Clock};
+use can_common::Counts;
 use can_common::ordering::Cause;
 use can_common::queue::Queue;
-use can_common::{Counts, Warning};
 
 /// The state a [`Can`](crate::can::Can) channel shares with its interrupt handler,
 /// with room for `N` events of frames `F`. Declare one per controller as a
@@ -43,9 +43,9 @@ pub(crate) struct Inner<T, const N: usize, F> {
     pub(crate) counts: Counts,
     /// Whether bus errors are reported as events.
     pub(crate) report_bus_errors: bool,
-    /// Whether an error counter is at the warning level, as last read and
-    /// as last reported.
-    warning: Warning,
+    /// The bus state last queued as an event: a change waits until there is
+    /// room for it, merged with any change meanwhile.
+    reported: BusState,
     /// Whether frames are single-shot, and whether the timeout counter is
     /// watching for one to be marked failed.
     pub(crate) single_shot: bool,
@@ -93,7 +93,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> State<C, N, F> {
                 bus_state: BusState::ErrorActive,
                 waker: None,
                 report_bus_errors: false,
-                warning: Warning::new(),
+                reported: BusState::ErrorActive,
                 single_shot: false,
                 watching: false,
                 filter_lists: (0, 0),
@@ -267,7 +267,7 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
                 self.counts.failed();
             }
             // There is always room: received frames leave space for every
-            // outstanding report, a change of bus state and of warning.
+            // outstanding report and a change of bus state.
             let _ = self.events.push(Event::Transmitted { id, outcome });
         }
     }
@@ -281,7 +281,7 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
             self.counts.dropped();
             return;
         };
-        if self.events.free() > self.outstanding.len() + 2 {
+        if self.events.free() > self.outstanding.len() + 1 {
             let _ = self.events.push(Event::Received(Timestamped::new(frame, now.clone())));
         } else {
             self.counts.dropped();
@@ -289,9 +289,9 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
     }
 
     /// Reads the protocol status, counting a bus error (and reporting it,
-    /// when asked) and queuing a change of bus state or of the warning
-    /// level. Every read of PSR goes through here: reading it resets its
-    /// error codes, which would otherwise be lost.
+    /// when asked) and queuing a change of bus state. Every read of PSR goes
+    /// through here: reading it resets its error codes, which would otherwise
+    /// be lost.
     ///
     /// On going bus-off the controller enters initialisation and holds its
     /// transmissions until it recovers; they are cancelled instead, and so
@@ -302,12 +302,11 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
         if let Some(kind) = bus_error_kind((psr >> PSR_LEC_SHIFT) & 0b111).or_else(|| bus_error_kind((psr >> PSR_DLEC_SHIFT) & 0b111)) {
             self.counts.bus_error();
             // Left out first when room is short: after the reports, a change
-            // of state or warning, and received frames.
-            if self.report_bus_errors && self.events.free() > self.outstanding.len() + 3 {
+            // of state, and received frames.
+            if self.report_bus_errors && self.events.free() > self.outstanding.len() + 2 {
                 let _ = self.events.push(Event::BusError(kind));
             }
         }
-        self.warning.update(psr & PSR_EW != 0);
         let state = bus_state(psr);
         if state != self.bus_state {
             self.bus_state = state;
@@ -316,27 +315,25 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
                     r.txbcr.write(1 << mailbox);
                 }
             }
-            let _ = self.events.push(Event::BusStateChanged(state));
         }
-        self.report_warning();
+        self.report_bus_state();
         psr
     }
 
-    /// Queues the warning level if it has changed since last reported, and
-    /// there is room for it beside the outstanding reports and a change of
-    /// state; otherwise it waits for the next look, merged with any change
-    /// meanwhile.
-    fn report_warning(&mut self) {
-        if self.events.free() > self.outstanding.len() + 1
-            && let Some(level) = self.warning.take_change()
-        {
-            let _ = self.events.push(Event::ErrorWarning(level));
+    /// Queues the bus state if it has changed since last reported, and there
+    /// is room for it beside the outstanding reports; otherwise it waits for
+    /// the next look, merged with any change meanwhile.
+    fn report_bus_state(&mut self) {
+        if self.reported != self.bus_state && self.events.free() > self.outstanding.len() {
+            self.reported = self.bus_state;
+            let _ = self.events.push(Event::BusStateChanged(self.bus_state));
         }
     }
 
-    /// Forgets the warning level, as after a reset, without reporting it.
-    pub(crate) fn forget_warning(&mut self) {
-        self.warning.forget();
+    /// Forgets the bus state, as after a reset, without reporting it.
+    pub(crate) fn forget_bus_state(&mut self) {
+        self.bus_state = BusState::ErrorActive;
+        self.reported = BusState::ErrorActive;
     }
 
     pub(crate) fn take_id(&mut self) -> TransmitId {
@@ -389,6 +386,8 @@ pub(crate) const fn bus_state(psr: u32) -> BusState {
         BusState::BusOff
     } else if psr & PSR_EP != 0 {
         BusState::ErrorPassive
+    } else if psr & PSR_EW != 0 {
+        BusState::ErrorWarning
     } else {
         BusState::ErrorActive
     }
