@@ -44,6 +44,11 @@ test = false
 bench = false
 
 [[example]]
+name = "can_auto_recover"
+test = false
+bench = false
+
+[[example]]
 name = "can_echo"
 test = false
 bench = false
