@@ -203,6 +203,11 @@ test = false
 bench = false
 
 [[example]]
+name = "can_auto_recover"
+test = false
+bench = false
+
+[[example]]
 name = "soak"
 test = false
 bench = false

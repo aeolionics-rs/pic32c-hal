@@ -127,6 +127,11 @@ pub struct Config {
     /// default, which [`clocks::Config::pll_from_xosc`](crate::clocks::Config::pll_from_xosc)
     /// runs at 80 MHz. The timings must be solved for its rate.
     pub generator: usize,
+    /// Whether the channel recovers from bus-off by itself: on going bus-off,
+    /// the controller enters initialisation, and the channel leaves it again
+    /// at once, which starts the recovery (129 runs of 11 recessive bits).
+    /// Off by default: the controller stays bus-off until [`Can::recover`].
+    pub auto_recover: bool,
 }
 
 impl Config {
@@ -141,6 +146,7 @@ impl Config {
             retransmit: true,
             bus_errors: false,
             generator: 2,
+            auto_recover: false,
         }
     }
 
@@ -188,6 +194,13 @@ impl Config {
     #[must_use]
     pub const fn with_bus_errors(mut self, bus_errors: bool) -> Self {
         self.bus_errors = bus_errors;
+        self
+    }
+
+    /// The same, recovering from bus-off by itself or not.
+    #[must_use]
+    pub const fn with_auto_recover(mut self, auto_recover: bool) -> Self {
+        self.auto_recover = auto_recover;
         self
     }
 }
@@ -344,6 +357,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
             }
             inner.regs = Some(regs);
             inner.report_bus_errors = config.bus_errors;
+            inner.auto_recover = config.auto_recover;
             inner.single_shot = !config.retransmit;
             inner.filter_lists = lists;
             Ok(())
@@ -376,6 +390,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
     pub fn stop(&mut self) -> Result<(), Error> {
         let regs = self.regs;
         self.state.with(|inner| {
+            inner.running = false;
             // What has finished already is reported as it ended, not as
             // aborted: a single-shot frame may have failed unreported.
             inner.handle(regs, &C::now());
@@ -424,6 +439,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
         configure(self.registers(), self.regs.ram(), config, lists);
         self.state.with(|inner| {
             inner.report_bus_errors = config.bus_errors;
+            inner.auto_recover = config.auto_recover;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
             inner.forget_bus_state();
@@ -459,7 +475,9 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
         self.state.with(|inner| {
             inner.events = Queue::new();
             inner.outstanding = Outstanding::new();
+            inner.running = false;
             inner.report_bus_errors = config.bus_errors;
+            inner.auto_recover = config.auto_recover;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
             inner.forget_bus_state();
@@ -489,7 +507,33 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
     ///
     /// [`Error::InitTimeout`] if the controller doesn't leave initialisation.
     pub fn start(&mut self) -> Result<(), Error> {
-        leave_init(self.registers())
+        leave_init(self.registers())?;
+        self.state.with(|inner| inner.running = true);
+        Ok(())
+    }
+
+    /// Starts the controller's recovery from bus-off, and returns without
+    /// waiting for it to finish: it rejoins the bus after 129 runs of 11
+    /// recessive bits, reported as a change of bus state.
+    ///
+    /// Going bus-off puts the controller in initialisation; leaving it starts
+    /// recovery. If the controller isn't bus-off, or has left initialisation
+    /// (its recovery is under way, as it is at once with
+    /// [`Config::auto_recover`]), this does nothing. A channel stopped while
+    /// bus-off is in initialisation too, and this starts it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InitTimeout`] if the controller doesn't leave initialisation.
+    pub fn recover(&mut self) -> Result<(), Error> {
+        let r = self.registers();
+        let psr = self.state.with(|inner| inner.update_bus_state(r));
+        if !starts_recovery(psr, r.cccr.read()) {
+            return Ok(());
+        }
+        leave_init(r)?;
+        self.state.with(|inner| inner.running = true);
+        Ok(())
     }
 
     /// A read-only view of the channel's error state, to read it without
@@ -918,25 +962,19 @@ impl<C: Clock, const N: usize, F: ChannelFrame> BusStatus for Status<C, N, F> {
     }
 }
 
-/// Whether [`Recover::recover`] is to start recovery, by the protocol status
+/// Whether [`Can::recover`] is to start recovery, by the protocol status
 /// and the CC control register: the controller is bus-off, and still in the
 /// initialisation going bus-off put it in.
-const fn starts_recovery(psr: u32, cccr: u32) -> bool {
+pub(crate) const fn starts_recovery(psr: u32, cccr: u32) -> bool {
     psr & PSR_BO != 0 && cccr & CCCR_INIT != 0
 }
 
 impl<C: Clock, const N: usize, F: ChannelFrame> Recover for Can<C, N, F> {
     type Error = Error;
 
-    /// Going bus-off puts the controller in initialisation; leaving it starts
-    /// recovery, which ends after 129 runs of 11 recessive bits. If the
-    /// controller isn't bus-off, or has left initialisation (its recovery is
-    /// under way), this does nothing. A channel stopped while bus-off is in
-    /// initialisation too, and this starts it.
+    /// As [`Can::recover`].
     fn recover(&mut self) -> Result<(), Error> {
-        let r = self.registers();
-        let psr = self.state.with(|inner| inner.update_bus_state(r));
-        if starts_recovery(psr, r.cccr.read()) { leave_init(r) } else { Ok(()) }
+        Can::recover(self)
     }
 }
 
