@@ -17,9 +17,10 @@
 //! `CanFrame`s. It reports each frame [`Sent`](can_hal::Outcome::Sent) from
 //! the controller's Tx event FIFO, interleaving those reports with the frames
 //! received in the order they started on the bus, and [`AsyncReceiveEvents`]
-//! to wait for them. It also implements [`Filterable`], [`BusStatus`],
-//! [`Recover`] and [`Statistics`]. Classic frames keep their DLC, 9 to 15
-//! included, and received remote frames carry no data.
+//! to wait for them. It also implements [`Filterable`], [`BusStatus`] and
+//! [`Statistics`]; recovery from bus-off is [`Config::auto_recover`] or
+//! [`Can::recover`]. Classic frames keep their DLC, 9 to 15 included, and
+//! received remote frames carry no data.
 //!
 //! A channel of `CanFrame`s given a data phase and FD message RAM reads a bus
 //! that also carries FD frames: it receives them, as the protocol asks, and
@@ -58,7 +59,7 @@ use crate::Peri;
 use crate::gpio;
 use crate::interrupt::typelevel::{Binding, Handler, Interrupt as _};
 
-use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Recover, Statistics, TransmitId, TryTransmitError};
+use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Statistics, TransmitId, TryTransmitError};
 
 pub use instance::{Instance, InterruptHandler, RxPin, TxPin};
 pub use registers::{ClassicMessageRam, EXTENDED_FILTERS, FdMessageRam, MessageRam, STANDARD_FILTERS};
@@ -967,15 +968,6 @@ impl<C: Clock, const N: usize, F: ChannelFrame> BusStatus for Status<C, N, F> {
 /// initialisation going bus-off put it in.
 pub(crate) const fn starts_recovery(psr: u32, cccr: u32) -> bool {
     psr & PSR_BO != 0 && cccr & CCCR_INIT != 0
-}
-
-impl<C: Clock, const N: usize, F: ChannelFrame> Recover for Can<C, N, F> {
-    type Error = Error;
-
-    /// As [`Can::recover`].
-    fn recover(&mut self) -> Result<(), Error> {
-        Can::recover(self)
-    }
 }
 
 impl<C: Clock, const N: usize, F: ChannelFrame> Statistics for Can<C, N, F> {
