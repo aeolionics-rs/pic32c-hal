@@ -44,6 +44,11 @@ test = false
 bench = false
 
 [[example]]
+name = "can_auto_recover"
+test = false
+bench = false
+
+[[example]]
 name = "can_echo"
 test = false
 bench = false
@@ -142,11 +147,11 @@ pic32c-hal = { path = "../../pic32c-hal", features = ["can-hal", "exti", "flash-
 # What the examples use.
 [dev-dependencies]
 # Our fork's `aeolionics` branch, as pic32c-hal's `can-hal` feature takes it.
-can-hal = { version = "0.4.3", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false }
+can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-futures = "0.1.2"
 embedded-hal = "1.0.0"
-embassy-usb = { version = "0.6.0", default-features = false, features = ["device"] }
+embassy-usb = { version = "0.7.0", default-features = false, features = ["device"] }
 # The bench programs' I2C sensors, on embedded-hal-async.
 # bme280's blocking driver: its async one needs nightly Rust.
 bme280 = "0.5.1"

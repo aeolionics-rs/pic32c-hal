@@ -15,21 +15,23 @@ publish = false
 # versions and, on the PIC32CK, its variant and package, and stops the
 # build if two are chosen.
 # The PIC32CK1025 and PIC32CK2051, SG01 and GC01, in 64, 100 and 144 pins.
-pic32ck1025sg01064 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck1025sg01100 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck1025sg01144 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck1025gc01064 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck1025gc01100 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck1025gc01144 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck2051sg01064 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck2051sg01100 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck2051sg01144 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck2051gc01064 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck2051gc01100 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3"]
-pic32ck2051gc01144 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3"]
+pic32ck1025sg01064 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck1025sg01100 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck1025sg01144 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck1025gc01064 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck1025gc01100 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck1025gc01144 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck2051sg01064 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck2051sg01100 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck2051sg01144 = ["dep:pic32ck-sg01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck2051gc01064 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck2051gc01100 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
+pic32ck2051gc01144 = ["dep:pic32ck-gc01-pac", "embassy-hal-internal/prio-bits-3", "_trng"]
 pic32cm6408pl10048 = ["dep:pic32cm-pl10-pac", "embassy-hal-internal/prio-bits-2"]
 pic32cm5112sg00100 = ["dep:pic32cm-sg00-pac", "embassy-hal-internal/prio-bits-2"]
 pic32cm3204gv00064 = ["dep:pic32cm-gv00-pac", "embassy-hal-internal/prio-bits-2"]
+# Internal, set by the PIC32CK chip features: the TRNG's `rand_core` traits.
+_trng = ["dep:rand-core-06", "dep:rand-core-09", "dep:rand-core-010"]
 # The PAC's vector table (cortex-m-rt's `device`), and the time driver's
 # vectors.
 rt = ["dep:cortex-m-rt", "pic32ck-gc01-pac?/rt", "pic32ck-sg01-pac?/rt", "pic32cm-pl10-pac?/rt", "pic32cm-sg00-pac?/rt", "pic32cm-gv00-pac?/rt"]
@@ -92,7 +94,7 @@ defmt = ["dep:defmt", "embassy-hal-internal/defmt", "can-common?/defmt"]
 can-common = { version = "0.1.0", git = "https://github.com/aeolionics-rs/can-common", optional = true }
 # Our fork's `aeolionics` branch, for confirmed transmission, recovery and
 # statistics.
-can-hal = { version = "0.4.3", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false, features = ["async"], optional = true }
+can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false, features = ["async"], optional = true }
 cortex-m = "0.7.7"
 cortex-m-rt = { version = "0.7.5", optional = true }
 critical-section = "1.2.0"
@@ -101,7 +103,7 @@ embassy-crypto = { version = "0.1.0", optional = true }
 embassy-hal-internal = { version = "0.5.0", features = ["cortex-m"] }
 embassy-embedded-hal = "0.6.0"
 embassy-futures = "0.1.2"
-embassy-sync = "0.8.0"
+embassy-sync = "0.9.0"
 embassy-time = { version = "0.5.1", optional = true }
 embassy-time-driver = { version = "0.2.2", optional = true }
 embassy-time-queue-utils = { version = "0.3.2", optional = true }
@@ -123,13 +125,13 @@ pic32cm-gv00-pac = { path = "../pac/pic32cm-gv00-pac", optional = true }
 # Atomic read-modify-write on cores without it (the PL10's Cortex-M0+),
 # through critical sections; native elsewhere.
 portable-atomic = { version = "1.11.1", default-features = false, features = ["critical-section"] }
-rand-core-06 = { package = "rand_core", version = "0.6.4", default-features = false }
-rand-core-09 = { package = "rand_core", version = "0.9.5", default-features = false }
-rand-core-010 = { package = "rand_core", version = "0.10.1", default-features = false }
+rand-core-06 = { package = "rand_core", version = "0.6.4", default-features = false, optional = true }
+rand-core-09 = { package = "rand_core", version = "0.9.5", default-features = false, optional = true }
+rand-core-010 = { package = "rand_core", version = "0.10.1", default-features = false, optional = true }
 sha2 = { version = "0.11.1", default-features = false, optional = true }
 # The driver interface of xarxa, the stack under embassy-net on embassy main:
-# the revision embassy-net names, so the two are one crate.
-xarxa-driver = { version = "0.1.0", git = "https://github.com/embassy-rs/xarxa", rev = "7097e5451fb6cef00b49195cefe3f5cb716d7e1a", features = ["async"], optional = true }
+# the version embassy-net takes, so the two are one crate.
+xarxa-driver = { version = "0.2.0", features = ["async"], optional = true }
 
 [dev-dependencies]
 critical-section = { version = "1.2.0", features = ["std"] }

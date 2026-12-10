@@ -7,7 +7,7 @@
 //! in normal mode is never acknowledged.
 //!
 //! 1. Bus errors not reported: the frame retries, each attempt an
-//!    acknowledgement error. The error warning ([`Event::ErrorWarning`]) is
+//!    acknowledgement error. The error warning ([`BusState::ErrorWarning`]) is
 //!    set and the channel goes error passive, where a missing
 //!    acknowledgement no longer raises the counter, so it stays there; no bus
 //!    error is reported, but they are counted. Then the frame is aborted.
@@ -85,9 +85,8 @@ struct Seen {
     /// Bus errors reported, and how many were acknowledgement errors.
     bus_errors: u64,
     unacknowledged: u64,
-    /// The warning levels reported: how many, and the last.
-    warnings: u32,
-    warning: Option<bool>,
+    /// Whether a change of bus state was to the warning level.
+    warning: bool,
     passive: bool,
     bus_off: bool,
     outcome: Option<Outcome<embassy_time::Instant>>,
@@ -102,10 +101,7 @@ impl Seen {
                     self.unacknowledged += 1;
                 }
             }
-            Event::ErrorWarning(level) => {
-                self.warnings += 1;
-                self.warning = Some(level);
-            }
+            Event::BusStateChanged(BusState::ErrorWarning) => self.warning = true,
             Event::BusStateChanged(BusState::ErrorPassive) => self.passive = true,
             Event::BusStateChanged(BusState::BusOff) => self.bus_off = true,
             Event::Transmitted { id: done, outcome } if done == id => self.outcome = Some(outcome),
@@ -169,7 +165,7 @@ fn main() -> ! {
 
     let (seen, counted) = unacknowledged(&mut can, 0x7E3);
     let _ = writeln!(log, "1. {seen:?}; {counted} bus errors counted");
-    check(&mut log, &mut failures, "   the warning set and error passive, not bus-off", seen.warning == Some(true) && seen.passive && !seen.bus_off);
+    check(&mut log, &mut failures, "   the warning set and error passive, not bus-off", seen.warning && seen.passive && !seen.bus_off);
     check(&mut log, &mut failures, "   no bus error reported, but counted", seen.bus_errors == 0 && counted > 0);
     check(&mut log, &mut failures, "   the frame aborted", matches!(seen.outcome, Some(Outcome::Aborted(_))));
 

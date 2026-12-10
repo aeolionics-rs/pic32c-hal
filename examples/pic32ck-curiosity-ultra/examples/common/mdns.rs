@@ -25,8 +25,8 @@ use edge_nal::UdpSplit as _;
 use edge_nal_embassy::Udp;
 use embassy_futures::select::{Either, select};
 use embassy_net::iface::Iface;
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
-use embassy_sync::signal::Signal;
+use embassy_sync_08::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync_08::signal::Signal;
 use embassy_time::{Duration, Timer, with_timeout};
 
 use pic32ck_curiosity_ultra::uart::Uart;

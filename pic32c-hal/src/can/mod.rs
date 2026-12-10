@@ -17,9 +17,10 @@
 //! `CanFrame`s. It reports each frame [`Sent`](can_hal::Outcome::Sent) from
 //! the controller's Tx event FIFO, interleaving those reports with the frames
 //! received in the order they started on the bus, and [`AsyncReceiveEvents`]
-//! to wait for them. It also implements [`Filterable`], [`BusStatus`],
-//! [`Recover`] and [`Statistics`]. Classic frames keep their DLC, 9 to 15
-//! included, and received remote frames carry no data.
+//! to wait for them. It also implements [`Filterable`], [`BusStatus`] and
+//! [`Statistics`]; recovery from bus-off is [`Config::auto_recover`] or
+//! [`Can::recover`]. Classic frames keep their DLC, 9 to 15 included, and
+//! received remote frames carry no data.
 //!
 //! A channel of `CanFrame`s given a data phase and FD message RAM reads a bus
 //! that also carries FD frames: it receives them, as the protocol asks, and
@@ -58,7 +59,7 @@ use crate::Peri;
 use crate::gpio;
 use crate::interrupt::typelevel::{Binding, Handler, Interrupt as _};
 
-use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Recover, Statistics, TransmitId, TryTransmitError};
+use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Statistics, TransmitId, TryTransmitError};
 
 pub use instance::{Instance, InterruptHandler, RxPin, TxPin};
 pub use registers::{ClassicMessageRam, EXTENDED_FILTERS, FdMessageRam, MessageRam, STANDARD_FILTERS};
@@ -127,6 +128,11 @@ pub struct Config {
     /// default, which [`clocks::Config::pll_from_xosc`](crate::clocks::Config::pll_from_xosc)
     /// runs at 80 MHz. The timings must be solved for its rate.
     pub generator: usize,
+    /// Whether the channel recovers from bus-off by itself: on going bus-off,
+    /// the controller enters initialisation, and the channel leaves it again
+    /// at once, which starts the recovery (129 runs of 11 recessive bits).
+    /// Off by default: the controller stays bus-off until [`Can::recover`].
+    pub auto_recover: bool,
 }
 
 impl Config {
@@ -141,6 +147,7 @@ impl Config {
             retransmit: true,
             bus_errors: false,
             generator: 2,
+            auto_recover: false,
         }
     }
 
@@ -188,6 +195,13 @@ impl Config {
     #[must_use]
     pub const fn with_bus_errors(mut self, bus_errors: bool) -> Self {
         self.bus_errors = bus_errors;
+        self
+    }
+
+    /// The same, recovering from bus-off by itself or not.
+    #[must_use]
+    pub const fn with_auto_recover(mut self, auto_recover: bool) -> Self {
+        self.auto_recover = auto_recover;
         self
     }
 }
@@ -344,6 +358,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
             }
             inner.regs = Some(regs);
             inner.report_bus_errors = config.bus_errors;
+            inner.auto_recover = config.auto_recover;
             inner.single_shot = !config.retransmit;
             inner.filter_lists = lists;
             Ok(())
@@ -376,6 +391,7 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
     pub fn stop(&mut self) -> Result<(), Error> {
         let regs = self.regs;
         self.state.with(|inner| {
+            inner.running = false;
             // What has finished already is reported as it ended, not as
             // aborted: a single-shot frame may have failed unreported.
             inner.handle(regs, &C::now());
@@ -424,10 +440,10 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
         configure(self.registers(), self.regs.ram(), config, lists);
         self.state.with(|inner| {
             inner.report_bus_errors = config.bus_errors;
+            inner.auto_recover = config.auto_recover;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
-            inner.bus_state = BusState::ErrorActive;
-            inner.forget_warning();
+            inner.forget_bus_state();
         });
         Ok(())
     }
@@ -460,11 +476,12 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
         self.state.with(|inner| {
             inner.events = Queue::new();
             inner.outstanding = Outstanding::new();
+            inner.running = false;
             inner.report_bus_errors = config.bus_errors;
+            inner.auto_recover = config.auto_recover;
             inner.single_shot = !config.retransmit;
             inner.watching = false;
-            inner.bus_state = BusState::ErrorActive;
-            inner.forget_warning();
+            inner.forget_bus_state();
         });
         self.set_filter_lists(lists);
         configure(r, self.regs.ram(), config, lists);
@@ -491,7 +508,33 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
     ///
     /// [`Error::InitTimeout`] if the controller doesn't leave initialisation.
     pub fn start(&mut self) -> Result<(), Error> {
-        leave_init(self.registers())
+        leave_init(self.registers())?;
+        self.state.with(|inner| inner.running = true);
+        Ok(())
+    }
+
+    /// Starts the controller's recovery from bus-off, and returns without
+    /// waiting for it to finish: it rejoins the bus after 129 runs of 11
+    /// recessive bits, reported as a change of bus state.
+    ///
+    /// Going bus-off puts the controller in initialisation; leaving it starts
+    /// recovery. If the controller isn't bus-off, or has left initialisation
+    /// (its recovery is under way, as it is at once with
+    /// [`Config::auto_recover`]), this does nothing. A channel stopped while
+    /// bus-off is in initialisation too, and this starts it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InitTimeout`] if the controller doesn't leave initialisation.
+    pub fn recover(&mut self) -> Result<(), Error> {
+        let r = self.registers();
+        let psr = self.state.with(|inner| inner.update_bus_state(r));
+        if !starts_recovery(psr, r.cccr.read()) {
+            return Ok(());
+        }
+        leave_init(r)?;
+        self.state.with(|inner| inner.running = true);
+        Ok(())
     }
 
     /// A read-only view of the channel's error state, to read it without
@@ -689,13 +732,30 @@ impl<C: Clock, const N: usize, F: ChannelFrame> Can<C, N, F> {
         let now = C::now();
         self.state.with(|inner| {
             // Take in what has finished, so that a buffer the controller has
-            // freed has no transmission left unfinished in it.
-            inner.handle(regs, &now);
-            let txfqs = r.txfqs.read();
-            if inner.outstanding.is_full() || txfqs & TXFQS_TFQF != 0 {
-                return Err(TryTransmitError::Full);
+            // freed has no transmission left unfinished in it. One that
+            // finishes after `handle` reads the buffers' state and before
+            // TXFQS is read, a cancellation say, is still unfinished here:
+            // requesting a transmission in its buffer would reset its flags,
+            // and the next to finish there would be taken for it. So a buffer
+            // is used only once nothing unfinished is left in it, handling
+            // again until then. Each pass takes in what had finished, and
+            // only a buffer still pending can finish meanwhile.
+            let mut chosen = None;
+            for _ in 0..=MAILBOXES {
+                inner.handle(regs, &now);
+                let txfqs = r.txfqs.read();
+                if inner.outstanding.is_full() || txfqs & TXFQS_TFQF != 0 {
+                    return Err(TryTransmitError::Full);
+                }
+                let mailbox = ((txfqs >> TXFQS_TFQPI_SHIFT) & TXFQS_TFQPI_MASK) as u8;
+                if !inner.outstanding.unfinished().any(|unfinished| unfinished == mailbox) {
+                    chosen = Some(mailbox);
+                    break;
+                }
             }
-            let mailbox = ((txfqs >> TXFQS_TFQPI_SHIFT) & TXFQS_TFQPI_MASK) as u8;
+            let Some(mailbox) = chosen else {
+                return Err(TryTransmitError::Full);
+            };
             let mut element = frame::encode(frame);
             element.h1 |= T1_EFC | (u32::from(mailbox) << H1_MM_SHIFT);
             state::write_element(regs.ram(), usize::from(mailbox), &element);
@@ -903,26 +963,11 @@ impl<C: Clock, const N: usize, F: ChannelFrame> BusStatus for Status<C, N, F> {
     }
 }
 
-/// Whether [`Recover::recover`] is to start recovery, by the protocol status
+/// Whether [`Can::recover`] is to start recovery, by the protocol status
 /// and the CC control register: the controller is bus-off, and still in the
 /// initialisation going bus-off put it in.
-const fn starts_recovery(psr: u32, cccr: u32) -> bool {
+pub(crate) const fn starts_recovery(psr: u32, cccr: u32) -> bool {
     psr & PSR_BO != 0 && cccr & CCCR_INIT != 0
-}
-
-impl<C: Clock, const N: usize, F: ChannelFrame> Recover for Can<C, N, F> {
-    type Error = Error;
-
-    /// Going bus-off puts the controller in initialisation; leaving it starts
-    /// recovery, which ends after 129 runs of 11 recessive bits. If the
-    /// controller isn't bus-off, or has left initialisation (its recovery is
-    /// under way), this does nothing. A channel stopped while bus-off is in
-    /// initialisation too, and this starts it.
-    fn recover(&mut self) -> Result<(), Error> {
-        let r = self.registers();
-        let psr = self.state.with(|inner| inner.update_bus_state(r));
-        if starts_recovery(psr, r.cccr.read()) { leave_init(r) } else { Ok(()) }
-    }
 }
 
 impl<C: Clock, const N: usize, F: ChannelFrame> Statistics for Can<C, N, F> {

@@ -26,9 +26,8 @@
 //! After power-on SRAM holds random bits, and on a part whose SRAM has ECC a read may then meet a
 //! double error, a bus fault. A reader that can't be sure the mailbox was written since
 //! power-on (the bootloader after a debugger's reset, an application run without the
-//! bootloader) reads it with the SRAM's ECC checks off: pic32c-hal's
-//! `ram::read_without_ecc` on the PIC32CK. Garbage then fails the check below rather than
-//! faulting.
+//! bootloader) reads it through pic32c-hal's `ram::read_without_ecc`, which never faults (the
+//! PIC32CK parts pic32c-hal supports have no SRAM ECC). Garbage then fails the check below.
 //!
 //! # Format
 //!

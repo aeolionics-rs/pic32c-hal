@@ -62,8 +62,8 @@ impl core::fmt::Display for Short {
     }
 }
 
-/// The bootloader's report, if it left one: read with SRAM's ECC checks off, as a program run
-/// without the bootloader finds the mailbox as power-on left it.
+/// The bootloader's report, if it left one: read as SRAM that may not have been written since
+/// power-on, as a program run without the bootloader finds the mailbox.
 fn report() -> Option<Report> {
     let mut words = mailbox::EMPTY;
     // SAFETY: the mailbox, SRAM that memory.x leaves out of RAM.

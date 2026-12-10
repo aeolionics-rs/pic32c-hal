@@ -27,9 +27,9 @@ use core::fmt::Write as _;
 use core::net::{IpAddr, SocketAddr};
 
 use critical_section::Mutex;
-use embassy_net::dns::DnsQueryType;
 use embassy_net::iface::Iface;
 use embassy_net::udp::UdpSocket;
+use embassy_net::wire::DnsType;
 use embassy_net::wire::ListenSocketAddr;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 
@@ -105,12 +105,14 @@ struct Socket<'d>(UdpSocket<'d>);
 
 impl sntpc::NtpUdpSocket for Socket<'_> {
     async fn send_to(&self, buf: &[u8], addr: SocketAddr) -> sntpc::Result<usize> {
-        self.0.send_to(buf, addr).await.map_err(|_| sntpc::Error::Network)?;
+        self.0.send_slice(buf, addr).await.map_err(|_| sntpc::Error::Network)?;
         Ok(buf.len())
     }
 
     async fn recv_from(&self, buf: &mut [u8]) -> sntpc::Result<(usize, SocketAddr)> {
-        let (n, meta) = self.0.recv_from(buf).await.map_err(|_| sntpc::Error::Network)?;
+        let (packet, meta) = self.0.recv().await.map_err(|_| sntpc::Error::Network)?;
+        let n = packet.len();
+        buf.get_mut(..n).ok_or(sntpc::Error::Network)?.copy_from_slice(&packet);
         Ok((n, SocketAddr::from(meta.remote_addr)))
     }
 }
@@ -164,7 +166,7 @@ async fn sync_once(iface: Iface<'_>, socket: &Socket<'_>) -> Option<Sync> {
             return Some(apply(Source::Gateway(server), &result));
         }
     }
-    match iface.stack().dns_query(POOL, DnsQueryType::A).await {
+    match iface.stack().dns_query(POOL, DnsType::A).await {
         Ok(addresses) => {
             for address in addresses {
                 let server = IpAddr::from(address);
