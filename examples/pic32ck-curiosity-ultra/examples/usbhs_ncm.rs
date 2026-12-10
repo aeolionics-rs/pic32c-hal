@@ -34,7 +34,7 @@ use embassy_net::wire::{IpCidr, Ipv4Cidr, Ipv6Cidr};
 use embassy_net::{Stack, StackStorage, StaticPool};
 use embassy_time::{Duration, Timer};
 use embassy_usb::class::cdc_ncm::device::{self as cdc_ncm, CdcNcmClass};
-use embassy_usb::{Builder, UsbDevice, UsbDeviceSpeed};
+use embassy_usb::{Builder, UsbDevice};
 use embedded_io_async::Write as _;
 use panic_halt as _;
 use pic32c_hal::{bind_interrupts, uid, usbhs};
@@ -131,8 +131,7 @@ async fn main(spawner: Spawner) {
     config.serial_number = Some("pic32ck-curiosity-ultra-ncm");
     config.max_power = 100;
     config.max_packet_size_0 = 64;
-    // 512-byte bulk packets.
-    config.max_speed = UsbDeviceSpeed::High;
+    // 512-byte bulk packets at high speed, which the driver says it runs at.
 
     let driver = usbhs::Driver::new(p.USBHS, Irqs, usbhs::Config::default());
     let mut builder = Builder::new(driver, config, CONFIG_DESCRIPTOR.init([0; 256]), BOS_DESCRIPTOR.init([0; 256]), &mut [], CONTROL_BUF.init([0; 128]));

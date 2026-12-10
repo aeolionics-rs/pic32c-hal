@@ -39,26 +39,27 @@ codegen-units = 1
 [patch.crates-io]
 # Not on crates.io yet (only a 0.0.0 placeholder): the patch is what provides
 # the 0.1.0 pic32c-hal's `embassy-crypto-rng` names.
-embassy-crypto = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-embedded-hal = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-executor = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-hal-internal = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-net = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-net-driver-channel = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-time-driver = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-time-queue-utils = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
-embassy-usb-driver = { git = "https://github.com/embassy-rs/embassy", rev = "599e0b0ad27ccd1ccc60384743f8521ba78946de" }
+embassy-crypto = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-embedded-hal = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-executor = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-hal-internal = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-net = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-net-driver-channel = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-time-driver = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-time-queue-utils = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-usb = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
+embassy-usb-driver = { git = "https://github.com/embassy-rs/embassy", rev = "225bd631ec8edf3a6053a2aadd80b6ec5063e141" }
 
 # Ported to embassy-net on xarxa, in our forks: picoserve 0.21.0 (its
 # `embassy` glue on the new TcpSocket and TcpListener, sammhicks/picoserve#122)
-# and edge-nal-embassy (UDP and DNS; TCP not yet). `.cargo/local.toml` can
-# point these at checkouts beside this repository.
-picoserve = { git = "https://github.com/aeolionics-contrib/picoserve", branch = "xarxa-0.21" }
-edge-nal-embassy = { git = "https://github.com/aeolionics-contrib/edge-net", branch = "xarxa" }
+# and edge-nal-embassy (UDP and DNS; TCP not yet), on the branches that follow
+# embassy-net's API of 2026-12-06. `.cargo/local.toml` can point these at
+# checkouts beside this repository.
+picoserve = { git = "https://github.com/aeolionics-contrib/picoserve", branch = "xarxa-0.21-net-api" }
+edge-nal-embassy = { git = "https://github.com/aeolionics-contrib/edge-net", branch = "xarxa-net-api" }
 # edge-nal-embassy takes the fork's edge-nal; this keeps edge-mdns on the same
 # one.
-edge-nal = { git = "https://github.com/aeolionics-contrib/edge-net", branch = "xarxa" }
+edge-nal = { git = "https://github.com/aeolionics-contrib/edge-net", branch = "xarxa-net-api" }

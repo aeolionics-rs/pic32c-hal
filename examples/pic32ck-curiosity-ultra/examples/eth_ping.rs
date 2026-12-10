@@ -25,10 +25,10 @@ use embassy_executor::Spawner;
 use pic32ck_curiosity_ultra::clocks;
 use pic32ck_curiosity_ultra::uart::Uart;
 
-use embassy_net::dns::DnsQueryType;
 use embassy_net::iface::dhcpv4::DhcpConfig;
 use embassy_net::iface::slaac::SlaacConfig;
 use embassy_net::udp::UdpSocket;
+use embassy_net::wire::DnsType;
 use embassy_net::{Runner, Stack, StackStorage, StaticPool};
 use embassy_time::{Duration, Timer, with_timeout};
 use panic_halt as _;
@@ -114,9 +114,9 @@ async fn main(spawner: Spawner) {
         let v4 = net::v4(iface);
         let v6 = net::v6(iface);
         let _ = writeln!(log, "[{seconds} s] link {}; IPv4 {v4:?}; IPv6 {v6:?}; link-local {:?}", if iface.is_link_up() { "up" } else { "down" }, net::link_local(iface));
-        let dns = stack.dns_query("router.bench.aeolionics.net", DnsQueryType::A).await;
+        let dns = stack.dns_query("router.bench.aeolionics.net", DnsType::A).await;
         let _ = writeln!(log, "  DNS router.bench.aeolionics.net: {dns:?}");
-        let sent = udp.send_to(b"hello from the PIC32CK", host).await;
+        let sent = udp.send_slice(b"hello from the PIC32CK", host).await;
         let _ = writeln!(log, "  UDP to the host: {sent:?}");
         for _ in 0..10 {
             led.toggle();

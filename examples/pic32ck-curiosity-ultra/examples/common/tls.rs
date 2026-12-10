@@ -357,14 +357,14 @@ impl Read for TlsReader<'_, '_, '_> {
                 Step::Closed => return Ok(0),
                 Step::Recv | Step::Ready => {
                     let core = self.core;
-                    let got = self
-                        .reader
+                    let mut ended = false;
+                    self.reader
                         .read_with(|data| {
-                            let n = core.borrow_mut().append(data);
-                            (n, data.is_empty())
+                            ended = data.is_empty();
+                            core.borrow_mut().append(data)
                         })
                         .await?;
-                    if got {
+                    if ended {
                         // The TCP stream ended without a close_notify.
                         return Ok(0);
                     }

@@ -62,7 +62,7 @@ use embassy_net::{Runner, Stack, StackStorage, StaticPool};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::device::{self as cdc_acm, CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
-use embassy_usb::{Builder, Config, Handler, UsbDevice, UsbDeviceSpeed};
+use embassy_usb::{Builder, Config, Handler, UsbDevice};
 use embedded_io_async::Write as _;
 use pic32c_hal::can::Mode;
 use pic32c_hal::eth::{self, Ethernet, PacketQueue, Pins};
@@ -683,8 +683,7 @@ async fn main(spawner: Spawner) {
     static HS_EVENTS: StaticCell<Events> = StaticCell::new();
     let (config_descriptor, bos_descriptor, control_buf) = HS_DESCRIPTORS.init(([0; 256], [0; 256], [0; 64]));
     let driver = usbhs::Driver::new(p.USBHS, Irqs, usbhs::Config::default());
-    let mut config = usb_config(0x000B, "PIC32CK soak HS", "pic32ck-soak-hs");
-    config.max_speed = UsbDeviceSpeed::High;
+    let config = usb_config(0x000B, "PIC32CK soak HS", "pic32ck-soak-hs");
     let mut builder = Builder::new(driver, config, config_descriptor, bos_descriptor, &mut [], control_buf);
     builder.handler(HS_EVENTS.init(Events(&HS)));
     let class = CdcAcmClass::new(&mut builder, HS_STATE.init(State::new()), cdc_acm::Config::new());

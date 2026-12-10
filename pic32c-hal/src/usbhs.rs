@@ -12,9 +12,12 @@
 //! so; device mode, endpoint 0 and seven endpoint numbers each with an IN
 //! and an OUT endpoint: control (64 bytes), bulk (up to 512 bytes,
 //! double-buffered) and interrupt (up to 1,024 bytes); no isochronous. The
-//! classes choose the packet sizes: 512-byte bulk endpoints are only legal
-//! at high speed, so a device that may meet a full-speed port has to
-//! describe 64-byte ones. [`is_high_speed`] says what the bus chose.
+//! classes choose the packet sizes, one for each speed
+//! ([`EndpointConfig::full_speed_max_packet_size`](embassy_usb_driver::EndpointConfig::full_speed_max_packet_size)):
+//! each endpoint's FIFO holds the larger, and from each bus reset it takes
+//! the packets of the speed the bus chose, which [`is_high_speed`] says.
+//! embassy-usb needs its `high-speed` feature for a driver that may run at
+//! high speed.
 //!
 //! The packets go through the core's own 8 KiB of FIFO RAM, which the CPU
 //! loads and unloads 32 bits at a time (13.8-14.3 MB/s each way through a
@@ -233,6 +236,12 @@ static BUS_EVENTS: AtomicU8 = AtomicU8::new(0);
 static EP0_EVENT: AtomicBool = AtomicBool::new(false);
 /// Which endpoints are enabled: bit n OUT n, bit 8 + n IN n.
 static ENABLED: AtomicU16 = AtomicU16::new(0);
+/// The speed the bus chose at its last reset: [`SPEED_NONE`] before the
+/// first, [`SPEED_FULL`] or [`SPEED_HIGH`].
+static BUS_SPEED: AtomicU8 = AtomicU8::new(SPEED_NONE);
+const SPEED_NONE: u8 = 0;
+const SPEED_FULL: u8 = 1;
+const SPEED_HIGH: u8 = 2;
 /// DMA channels finished, from DMAINTR, and their waiters.
 static DMA_DONE: AtomicU8 = AtomicU8::new(0);
 static DMA_WAKERS: [AtomicWaker; DMA_CHANNELS] = [const { AtomicWaker::new() }; DMA_CHANNELS];
@@ -418,7 +427,9 @@ impl Default for Config {
 #[derive(Clone, Copy)]
 struct EndpointSetup {
     ep_type: EndpointType,
+    /// Its packet size at high speed, and at full speed.
     max_packet_size: u16,
+    full_speed_max_packet_size: u16,
     /// Its FIFO's start in the FIFO RAM, in bytes, and size code (8 << code
     /// bytes a packet).
     fifo_start: u16,
@@ -481,13 +492,15 @@ impl<'d> Driver<'d> {
         Some((DMA_CHANNELS - 1 - self.dma_free) as u8)
     }
 
-    fn alloc(&mut self, direction: Direction, ep_type: EndpointType, ep_addr: Option<EndpointAddress>, max_packet_size: u16) -> Result<usize, EndpointAllocError> {
-        let largest = match ep_type {
-            EndpointType::Bulk => 512,
-            EndpointType::Interrupt => 1024,
+    fn alloc(&mut self, direction: Direction, ep_type: EndpointType, ep_addr: Option<EndpointAddress>, max_packet_size: u16, full_speed_max_packet_size: u16) -> Result<usize, EndpointAllocError> {
+        // The largest packet at high speed, and at full speed (USB 2.0
+        // 5.7.3, 5.8.3).
+        let (largest, largest_full) = match ep_type {
+            EndpointType::Bulk => (512, 64),
+            EndpointType::Interrupt => (1024, 64),
             EndpointType::Control | EndpointType::Isochronous => return Err(EndpointAllocError),
         };
-        if max_packet_size == 0 || max_packet_size > largest {
+        if max_packet_size == 0 || max_packet_size > largest || full_speed_max_packet_size == 0 || full_speed_max_packet_size > largest_full {
             return Err(EndpointAllocError);
         }
         let eps = if direction == Direction::In { &self.in_eps } else { &self.out_eps };
@@ -496,8 +509,9 @@ impl<'d> Driver<'d> {
             Some(_) => return Err(EndpointAllocError),
             None => (1..ENDPOINTS).find(|&n| eps[n].is_none()).ok_or(EndpointAllocError)?,
         };
-        // FIFOs of 8 << code bytes a packet, twice that for bulk.
-        let packet = usize::from(max_packet_size).next_power_of_two().max(8);
+        // FIFOs of 8 << code bytes a packet (the larger of the two speeds'),
+        // twice that for bulk.
+        let packet = usize::from(max_packet_size.max(full_speed_max_packet_size)).next_power_of_two().max(8);
         #[expect(clippy::cast_possible_truncation, reason = "at most 7, for 1024 bytes")]
         let fifo_size = (packet.trailing_zeros() - 3) as u8;
         let double = ep_type == EndpointType::Bulk;
@@ -511,6 +525,7 @@ impl<'d> Driver<'d> {
         let config = Some(EndpointSetup {
             ep_type,
             max_packet_size,
+            full_speed_max_packet_size,
             fifo_start,
             fifo_size,
             double,
@@ -593,21 +608,31 @@ fn load_phy_trim() {
     update(PHY28, 0xFE, (hsdrvcomp << 5) | (discondet << 1));
 }
 
+impl<'d> Driver<'d> {
+    /// An endpoint from `config`, in `direction`.
+    fn alloc_endpoint<D>(&mut self, direction: Direction, config: &embassy_usb_driver::EndpointConfig) -> Result<Endpoint<'d, D>, EndpointAllocError> {
+        let n = self.alloc(direction, config.ep_type, config.addr, config.max_packet_size, config.full_speed_max_packet_size)?;
+        let mut info = EndpointInfo::new(EndpointAddress::from_parts(n, direction), config.ep_type, config.max_packet_size, config.interval);
+        info.full_speed_max_packet_size = config.full_speed_max_packet_size;
+        Ok(Endpoint::new(info, self.dma_channel(config.ep_type)))
+    }
+}
+
 impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
     type EndpointOut = Endpoint<'d, Out>;
     type EndpointIn = Endpoint<'d, In>;
     type Bus = Bus<'d>;
 
+    fn max_speed(&self) -> Speed {
+        if self.speed & POWR_HSEN != 0 { Speed::High } else { Speed::Full }
+    }
+
     fn alloc_endpoint_out(&mut self, config: &embassy_usb_driver::EndpointConfig) -> Result<Self::EndpointOut, EndpointAllocError> {
-        let n = self.alloc(Direction::Out, config.ep_type, config.addr, config.max_packet_size)?;
-        let info = EndpointInfo::new(EndpointAddress::from_parts(n, Direction::Out), config.ep_type, config.max_packet_size, config.interval);
-        Ok(Endpoint::new(info, self.dma_channel(config.ep_type)))
+        self.alloc_endpoint(Direction::Out, config)
     }
 
     fn alloc_endpoint_in(&mut self, config: &embassy_usb_driver::EndpointConfig) -> Result<Self::EndpointIn, EndpointAllocError> {
-        let n = self.alloc(Direction::In, config.ep_type, config.addr, config.max_packet_size)?;
-        let info = EndpointInfo::new(EndpointAddress::from_parts(n, Direction::In), config.ep_type, config.max_packet_size, config.interval);
-        Ok(Endpoint::new(info, self.dma_channel(config.ep_type)))
+        self.alloc_endpoint(Direction::In, config)
     }
 
     fn start(self, control_max_packet_size: u16) -> Self::Bus {
@@ -701,7 +726,9 @@ impl Bus<'_> {
             // A SETUP from before the reset belongs to a request the host
             // abandoned.
             self.rx_pending = false;
-            return Some(Event::Reset(if is_high_speed() { Speed::High } else { Speed::Full }));
+            let high = is_high_speed();
+            BUS_SPEED.store(if high { SPEED_HIGH } else { SPEED_FULL }, Ordering::Release);
+            return Some(Event::Reset(if high { Speed::High } else { Speed::Full }));
         }
         if events & USB_RESUME != 0 {
             BUS_EVENTS.fetch_and(!USB_RESUME, Ordering::AcqRel);
@@ -929,12 +956,13 @@ fn is_stalled(ep_addr: EndpointAddress) -> bool {
 }
 
 /// Sets the selected endpoint up from its allocation, empty, unstalled and
-/// at DATA0.
+/// at DATA0, with the packet size of the speed the bus chose.
 fn set_up_endpoint(direction: Direction, config: EndpointSetup) {
     let size = config.fifo_size | if config.double { FIFOSZ_DPB } else { 0 };
     let start = config.fifo_start / 8;
+    let max_packet_size = if is_high_speed() { config.max_packet_size } else { config.full_speed_max_packet_size };
     if direction == Direction::In {
-        write16(TXMAXP, config.max_packet_size);
+        write16(TXMAXP, max_packet_size);
         write8(TXFIFOSZ, size);
         write16(TXFIFOADD, start);
         write8(TXCSRH, TXCSRH_MODE_TX);
@@ -946,7 +974,7 @@ fn set_up_endpoint(direction: Direction, config: EndpointSetup) {
         }
         write8(TXCSRL, TX_CLRDT);
     } else {
-        write16(RXMAXP, config.max_packet_size);
+        write16(RXMAXP, max_packet_size);
         write8(RXFIFOSZ, size);
         write16(RXFIFOADD, start);
         // At high speed an interrupt OUT endpoint ACKs rather than NYETs.
@@ -1056,11 +1084,23 @@ impl<D> Endpoint<'_, D> {
         let n = self.info.addr.index();
         if self.info.addr.is_in() { &IN_WAKERS[n] } else { &OUT_WAKERS[n] }
     }
+
+    /// The packet size at the speed the bus chose at its last reset (the
+    /// high-speed one before the first).
+    fn max_packet_size(&self) -> u16 {
+        if BUS_SPEED.load(Ordering::Acquire) == SPEED_FULL {
+            self.info.full_speed_max_packet_size
+        } else {
+            self.info.max_packet_size
+        }
+    }
 }
 
 impl<D> embassy_usb_driver::Endpoint for Endpoint<'_, D> {
     fn info(&self) -> EndpointInfo {
-        self.info
+        let mut info = self.info;
+        info.max_packet_size = self.max_packet_size();
+        info
     }
 
     async fn wait_enabled(&mut self) {
@@ -1093,7 +1133,7 @@ impl<D> embassy_usb_driver::Endpoint for Endpoint<'_, D> {
 // function that makes the future, and the future's poll stays its own.
 impl embassy_usb_driver::EndpointOut for Endpoint<'_, Out> {
     async fn read_transfer(&mut self, buf: &mut [u8]) -> Result<usize, EndpointError> {
-        let packet = usize::from(self.info.max_packet_size);
+        let packet = usize::from(self.max_packet_size());
         let addr = self.info.addr;
         let n = addr.index();
         let waker = self.waker();
@@ -1137,8 +1177,8 @@ impl embassy_usb_driver::EndpointOut for Endpoint<'_, Out> {
 }
 
 impl embassy_usb_driver::EndpointIn for Endpoint<'_, In> {
-    async fn write_transfer(&mut self, buf: &[u8], needs_zlp: bool) -> Result<(), EndpointDisabledError> {
-        let packet = usize::from(self.info.max_packet_size);
+    async fn write_transfer(&mut self, buf: &[u8], needs_zlp: bool) -> Result<(), EndpointError> {
+        let packet = usize::from(self.max_packet_size());
         let addr = self.info.addr;
         let n = addr.index();
         let waker = self.waker();
@@ -1153,7 +1193,7 @@ impl embassy_usb_driver::EndpointIn for Endpoint<'_, In> {
             poll_fn(|cx| {
                 waker.register(cx.waker());
                 if !is_enabled(addr) {
-                    return Poll::Ready(Err(EndpointDisabledError));
+                    return Poll::Ready(Err(EndpointError::Disabled));
                 }
                 if indexed(n, || read8(TXCSRL) & TX_TXPKTRDY == 0) { Poll::Ready(Ok(())) } else { Poll::Pending }
             })
@@ -1161,7 +1201,7 @@ impl embassy_usb_driver::EndpointIn for Endpoint<'_, In> {
             if let Some(channel) = self.dma_for(chunk.as_ptr() as usize, chunk.len()) {
                 // SAFETY: as in `read_transfer`; the DMA only reads `chunk`.
                 if unsafe { dma_transfer(channel, n, chunk.as_ptr() as usize, chunk.len(), true) }.await.is_err() {
-                    return Err(EndpointDisabledError);
+                    return Err(EndpointError::Disabled);
                 }
             } else {
                 fifo_write(n, chunk);
@@ -1263,9 +1303,9 @@ mod tests {
     #[test]
     fn fifos_follow_endpoint_zero_and_double_for_bulk() {
         let mut d = driver();
-        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, None, 10), Ok(1));
-        assert_eq!(d.alloc(Direction::Out, EndpointType::Bulk, None, 512), Ok(1));
-        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 512), Ok(2));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, None, 10, 10), Ok(1));
+        assert_eq!(d.alloc(Direction::Out, EndpointType::Bulk, None, 512, 64), Ok(1));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 512, 64), Ok(2));
         let interrupt = d.in_eps[1].unwrap();
         assert_eq!((interrupt.fifo_start, interrupt.fifo_size, interrupt.double), (64, 1, false));
         let out = d.out_eps[1].unwrap();
@@ -1294,14 +1334,28 @@ mod tests {
         // Seven double 512-byte bulk FIFOs fit beside endpoint 0's; the
         // eighth doesn't.
         for n in 1..ENDPOINTS {
-            assert_eq!(d.alloc(Direction::Out, EndpointType::Bulk, None, 512), Ok(n));
+            assert_eq!(d.alloc(Direction::Out, EndpointType::Bulk, None, 512, 64), Ok(n));
         }
-        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 512), Err(EndpointAllocError));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 512, 64), Err(EndpointAllocError));
         let mut d = driver();
-        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 1024), Err(EndpointAllocError));
-        assert_eq!(d.alloc(Direction::In, EndpointType::Isochronous, None, 64), Err(EndpointAllocError));
-        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, Some(EndpointAddress::from_parts(0, Direction::In)), 8), Err(EndpointAllocError));
-        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, Some(EndpointAddress::from_parts(3, Direction::In)), 8), Ok(3));
-        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, Some(EndpointAddress::from_parts(3, Direction::In)), 8), Err(EndpointAllocError));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 1024, 64), Err(EndpointAllocError));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Isochronous, None, 64, 64), Err(EndpointAllocError));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, Some(EndpointAddress::from_parts(0, Direction::In)), 8, 8), Err(EndpointAllocError));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, Some(EndpointAddress::from_parts(3, Direction::In)), 8, 8), Ok(3));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, Some(EndpointAddress::from_parts(3, Direction::In)), 8, 8), Err(EndpointAllocError));
+        // Full speed takes packets of up to 64 bytes on either type.
+        assert_eq!(d.alloc(Direction::In, EndpointType::Bulk, None, 512, 512), Err(EndpointAllocError));
+        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, None, 64, 0), Err(EndpointAllocError));
+    }
+
+    #[test]
+    fn fifos_hold_the_larger_packet_of_the_two_speeds() {
+        let mut d = driver();
+        assert_eq!(d.alloc(Direction::In, EndpointType::Interrupt, None, 1024, 64), Ok(1));
+        assert_eq!(d.alloc(Direction::Out, EndpointType::Interrupt, None, 8, 64), Ok(1));
+        let high = d.in_eps[1].unwrap();
+        assert_eq!((high.max_packet_size, high.full_speed_max_packet_size, high.fifo_start, high.fifo_size), (1024, 64, 64, 7));
+        let full = d.out_eps[1].unwrap();
+        assert_eq!((full.max_packet_size, full.full_speed_max_packet_size, full.fifo_start, full.fifo_size), (8, 64, 64 + 1024, 3));
     }
 }
