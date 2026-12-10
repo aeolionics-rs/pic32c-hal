@@ -459,6 +459,10 @@ impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
     type EndpointIn = Endpoint<'d, In>;
     type Bus = Bus<'d>;
 
+    fn max_speed(&self) -> Speed {
+        Speed::Full
+    }
+
     fn alloc_endpoint_out(&mut self, config: &EndpointConfig) -> Result<Self::EndpointOut, EndpointAllocError> {
         let n = Self::alloc(&mut self.out_types, config.ep_type, config.addr, config.max_packet_size)?;
         Ok(Endpoint::new(EndpointInfo::new(EndpointAddress::from_parts(n, Direction::Out), config.ep_type, config.max_packet_size, config.interval)))
@@ -911,10 +915,10 @@ impl Endpoint<'_, In> {
 }
 
 impl embassy_usb_driver::EndpointIn for Endpoint<'_, In> {
-    async fn write_transfer(&mut self, buf: &[u8], needs_zlp: bool) -> Result<(), EndpointDisabledError> {
+    async fn write_transfer(&mut self, buf: &[u8], needs_zlp: bool) -> Result<(), EndpointError> {
         let packet = usize::from(self.info.max_packet_size);
         if buf.is_empty() {
-            return self.write_packet(&[]).await;
+            return Ok(self.write_packet(&[]).await?);
         }
         for chunk in buf.chunks(packet) {
             self.write_packet(chunk).await?;

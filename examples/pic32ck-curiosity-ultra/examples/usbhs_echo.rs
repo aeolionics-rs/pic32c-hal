@@ -34,7 +34,7 @@ use embassy_futures::select::{Either, select};
 use embassy_time::Timer;
 use embassy_usb::class::cdc_acm::device::{self as cdc_acm, CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
-use embassy_usb::{Builder, Config, Handler, UsbDeviceSpeed};
+use embassy_usb::{Builder, Config, Handler};
 use panic_halt as _;
 use pic32c_hal::{bind_interrupts, usbhs};
 use pic32ck_curiosity_ultra::time;
@@ -121,8 +121,8 @@ async fn main(_spawner: Spawner) {
     config.max_power = 100;
     config.max_packet_size_0 = 64;
     config.supports_remote_wakeup = true;
-    // The class's bulk packets: 512 bytes at high speed.
-    config.max_speed = if FULL_SPEED { UsbDeviceSpeed::Full } else { UsbDeviceSpeed::High };
+    // The class's bulk packets follow the driver's speed: 512 bytes at high
+    // speed (64 if the bus chooses full speed), 64 with `USBHS_FULL_SPEED`.
 
     let mut config_descriptor = [0; 256];
     let mut bos_descriptor = [0; 256];
