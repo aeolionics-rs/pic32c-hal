@@ -4,8 +4,9 @@
 """Point the workspace at embassy main: embassy-main.py [EMBASSY_REV].
 
 Rewrites every embassy git `rev` in the workspace's manifests to EMBASSY_REV
-(embassy main's head by default), and every xarxa git `rev` to the one that
-revision's embassy-net names, then lets Cargo re-resolve. The daily CI run
+(embassy main's head by default), and every xarxa and xarxa-driver dependency
+to what that revision's embassy-net names (a crates.io version, or a git
+revision), then lets Cargo re-resolve. The daily CI run
 (`.github/workflows/embassy-main.yml`) runs it before the usual checks, so a
 change on embassy main that breaks us shows up the next day, not at the next
 release.
@@ -23,8 +24,12 @@ import tomllib
 import urllib.request
 
 EMBASSY = "https://github.com/embassy-rs/embassy"
-XARXA = "https://github.com/embassy-rs/xarxa"
-REV = re.compile(r'(git = "(%s|%s)", rev = ")([0-9a-f]{40})(")' % (re.escape(EMBASSY), re.escape(XARXA)))
+XARXA = ("xarxa", "xarxa-driver")
+EMBASSY_REV = re.compile(r'(git = "%s", rev = ")([0-9a-f]{40})(")' % re.escape(EMBASSY))
+# A xarxa dependency as an inline table on one line, as our manifests write them.
+XARXA_DEP = re.compile(r'^(xarxa(?:-driver)?)(\s*=\s*\{\s*)(.*?)(\s*\}\s*)$', re.MULTILINE)
+# The keys that say where a dependency comes from, which embassy-net's decide.
+SOURCE_KEY = re.compile(r'\b(version|git|rev|branch|tag)\s*=\s*"[^"]*"\s*,?\s*')
 
 
 def embassy_main():
@@ -32,40 +37,64 @@ def embassy_main():
     return out.split()[0]
 
 
-def xarxa_rev(embassy_rev):
-    """The xarxa revision embassy-net names at `embassy_rev`."""
+def xarxa_sources(embassy_rev):
+    """Where embassy-net at `embassy_rev` takes xarxa and xarxa-driver from.
+
+    For each, the source keys of its dependency (`version`, and `git` with
+    `rev`, `branch` or `tag` if it is a git one), in the order to write them.
+    """
     url = f"https://raw.githubusercontent.com/embassy-rs/embassy/{embassy_rev}/embassy-net/Cargo.toml"
     with urllib.request.urlopen(url, timeout=30) as response:
         deps = tomllib.loads(response.read().decode())["dependencies"]
-    revs = {deps[name]["rev"] for name in ("xarxa", "xarxa-driver") if deps[name]["git"] == XARXA}
-    if len(revs) != 1:
-        sys.exit(f"embassy-net at {embassy_rev} names xarxa as {deps['xarxa']} and {deps['xarxa-driver']}")
-    return revs.pop()
+    sources = {}
+    for name in XARXA:
+        dep = deps[name]
+        if isinstance(dep, str):
+            dep = {"version": dep}
+        source = {key: dep[key] for key in ("version", "git", "rev", "branch", "tag") if key in dep}
+        if "version" not in source and "git" not in source:
+            sys.exit(f"embassy-net at {embassy_rev} names {name} as {dep}, with neither a version nor a git source")
+        sources[name] = source
+    return sources
+
+
+def describe(source):
+    if "git" in source:
+        where = source.get("rev", "")[:9] or source.get("branch") or source.get("tag") or "default branch"
+        return f"git {where}"
+    return source["version"]
 
 
 def main():
     embassy = sys.argv[1] if len(sys.argv) > 1 else embassy_main()
-    xarxa = xarxa_rev(embassy)
-    new = {EMBASSY: embassy, XARXA: xarxa}
-    old = {}
+    xarxa = xarxa_sources(embassy)
+    old_embassy = set()
+    old_xarxa = {name: set() for name in XARXA}
     for manifest in sorted(pathlib.Path(".").glob("**/Cargo.toml")):
         if "target" in manifest.parts:
             continue
         text = manifest.read_text()
 
-        def bump(m):
-            old.setdefault(m[2], set()).add(m[3])
-            return m[1] + new[m[2]] + m[4]
+        def bump_embassy(m):
+            old_embassy.add(m[2][:9])
+            return m[1] + embassy + m[3]
 
-        changed = REV.sub(bump, text)
+        def bump_xarxa(m):
+            name, rest = m[1], m[3]
+            was = dict(re.findall(r'\b(version|git|rev|branch|tag)\s*=\s*"([^"]*)"', rest))
+            old_xarxa[name].add(describe(was) if ("git" in was or "version" in was) else "?")
+            rest = SOURCE_KEY.sub("", rest).rstrip(", ")
+            source = ", ".join(f'{key} = "{value}"' for key, value in xarxa[name].items())
+            return m[1] + m[2] + source + (", " + rest if rest else "") + m[4]
+
+        changed = XARXA_DEP.sub(bump_xarxa, EMBASSY_REV.sub(bump_embassy, text))
         if changed != text:
             manifest.write_text(changed)
             print(f"{manifest}: updated")
 
-    lines = []
-    for url, rev in new.items():
-        was = ", ".join(sorted(r[:9] for r in old.get(url, ()))) or "none"
-        lines.append(f"- {url.rsplit('/', 1)[1]}: {was} -> {rev[:9]}")
+    lines = [f"- embassy: {', '.join(sorted(old_embassy)) or 'none'} -> {embassy[:9]}"]
+    for name in XARXA:
+        lines.append(f"- {name}: {', '.join(sorted(old_xarxa[name])) or 'none'} -> {describe(xarxa[name])}")
     report = "\n".join(lines)
     print(report)
 
