@@ -6,7 +6,10 @@
 Rewrites every embassy git `rev` in the workspace's manifests to EMBASSY_REV
 (embassy main's head by default), and every xarxa and xarxa-driver dependency
 to what that revision's embassy-net names (a crates.io version, or a git
-revision), then lets Cargo re-resolve. The daily CI run
+revision), then lets Cargo re-resolve. edge-net pins embassy by git revision
+itself, which a patch can't change (Cargo refuses one to the same repository),
+so its patches move to a checkout, outside the workspace, with that revision
+rewritten too. The daily CI run
 (`.github/workflows/embassy-main.yml`) runs it before the usual checks, so a
 change on embassy main that breaks us shows up the next day, not at the next
 release.
@@ -20,12 +23,16 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.request
 
 EMBASSY = "https://github.com/embassy-rs/embassy"
+EDGE_NET = "https://github.com/sysgrok/edge-net"
 XARXA = ("xarxa", "xarxa-driver")
 EMBASSY_REV = re.compile(r'(git = "%s", rev = ")([0-9a-f]{40})(")' % re.escape(EMBASSY))
+# An edge-net crate's patch, which names the crate's directory in edge-net.
+EDGE_NET_PATCH = re.compile(r'^([\w-]+)( = \{ )git = "%s", rev = "([0-9a-f]{40})"' % re.escape(EDGE_NET), re.MULTILINE)
 # A xarxa dependency as an inline table on one line, as our manifests write them.
 XARXA_DEP = re.compile(r'^(xarxa(?:-driver)?)(\s*=\s*\{\s*)(.*?)(\s*\}\s*)$', re.MULTILINE)
 # The keys that say where a dependency comes from, which embassy-net's decide.
@@ -58,6 +65,19 @@ def xarxa_sources(embassy_rev):
     return sources
 
 
+def edge_net_checkout(rev, embassy_rev):
+    """edge-net at `rev`, its embassy revisions rewritten to `embassy_rev`."""
+    path = pathlib.Path(tempfile.mkdtemp(prefix="edge-net-"))
+    subprocess.run(["git", "clone", "--quiet", EDGE_NET, path], check=True)
+    subprocess.run(["git", "-C", path, "checkout", "--quiet", rev], check=True)
+    manifest = path / "Cargo.toml"
+    text, count = EMBASSY_REV.subn(rf"\g<1>{embassy_rev}\g<3>", manifest.read_text())
+    if count == 0:
+        sys.exit(f"edge-net at {rev} names no embassy revision: its patches may not need the checkout any more")
+    manifest.write_text(text)
+    return path
+
+
 def describe(source):
     if "git" in source:
         where = source.get("rev", "")[:9] or source.get("branch") or source.get("tag") or "default branch"
@@ -70,6 +90,7 @@ def main():
     xarxa = xarxa_sources(embassy)
     old_embassy = set()
     old_xarxa = {name: set() for name in XARXA}
+    edge_net = {}
     for manifest in sorted(pathlib.Path(".").glob("**/Cargo.toml")):
         if "target" in manifest.parts:
             continue
@@ -87,7 +108,14 @@ def main():
             source = ", ".join(f'{key} = "{value}"' for key, value in xarxa[name].items())
             return m[1] + m[2] + source + (", " + rest if rest else "") + m[4]
 
+        def move_edge_net(m):
+            rev = m[3]
+            if rev not in edge_net:
+                edge_net[rev] = edge_net_checkout(rev, embassy)
+            return f'{m[1]}{m[2]}path = "{edge_net[rev] / m[1]}"'
+
         changed = XARXA_DEP.sub(bump_xarxa, EMBASSY_REV.sub(bump_embassy, text))
+        changed = EDGE_NET_PATCH.sub(move_edge_net, changed)
         if changed != text:
             manifest.write_text(changed)
             print(f"{manifest}: updated")
@@ -95,6 +123,7 @@ def main():
     lines = [f"- embassy: {', '.join(sorted(old_embassy)) or 'none'} -> {embassy[:9]}"]
     for name in XARXA:
         lines.append(f"- {name}: {', '.join(sorted(old_xarxa[name])) or 'none'} -> {describe(xarxa[name])}")
+    lines += [f"- edge-net: {rev[:9]}, on that embassy ({path})" for rev, path in edge_net.items()]
     report = "\n".join(lines)
     print(report)
 
