@@ -12,11 +12,11 @@
 //!   (pic32c-hal's `embassy-crypto-rng`, health-checked, and by default an
 //!   `HMAC_DRBG` per call), through getrandom's custom backend (rustls-
 //!   rustcrypto draws its key shares and signature nonces from getrandom).
-//! - Time: `common/sntp.rs` (the DHCP gateway, then the pool);
+//! - Time: `src/sntp.rs` (the DHCP gateway, then the pool);
 //!   clockless until the first sync, which this server never needs (no
 //!   tickets, no client certificates).
 //! - Name: `pic32ck-<the MAC's last 3 bytes>.local` by mDNS, with `_https._tcp`
-//!   on 443 (the board crate's `mdns`).
+//!   on 443 (`src/mdns.rs`).
 //! - Heap: 32 KiB (TLSF) for rustls; a handshake peaks under 6 KB.
 //! - Cipher suite: ChaCha20-Poly1305 preferred (fastest in software here).
 //!
@@ -32,19 +32,18 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
-use alloc::vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::fmt::Write;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use pic32ck_curiosity_ultra::clocks;
-#[path = "common/mdns.rs"]
+#[path = "../mdns.rs"]
 #[allow(dead_code, reason = "shared by several examples; each uses some of it")]
 mod mdns;
-#[path = "common/net.rs"]
+#[path = "../../../pic32ck-curiosity-ultra/examples/common/net.rs"]
 mod net;
-#[path = "common/sntp.rs"]
+#[path = "../sntp.rs"]
 #[allow(dead_code, reason = "shared by several examples; each uses some of it")]
 mod sntp;
 use embassy_executor::Spawner;
@@ -56,7 +55,7 @@ use embassy_net::{Runner, Stack, StackStorage, StaticPool};
 use embassy_net_rustls as tls;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_alloc::TlsfHeap;
-use pic32c_hal::eth::{self, Ethernet, PacketQueue, Pins};
+use pic32c_hal::eth::{self, Ethernet, PacketQueue};
 use pic32c_hal::gpio::{Level, Output};
 use pic32c_hal::trng;
 use pic32c_hal::{bind_interrupts, uid};
@@ -150,8 +149,8 @@ fn heap_peak() -> usize {
     PEAK.load(Ordering::Relaxed)
 }
 
-static CERT: &[u8] = include_bytes!("../certs/cert.der");
-static KEY: &[u8] = include_bytes!("../certs/key.der");
+static CERT: &[u8] = include_bytes!("../../certs/cert.der");
+static KEY: &[u8] = include_bytes!("../../certs/key.der");
 
 /// getrandom's custom backend: embassy-crypto's random number driver, which
 /// pic32c-hal's `embassy-crypto-rng` serves from the TRNG.
@@ -284,7 +283,7 @@ async fn main(spawner: Spawner) {
     let p = pic32ck_curiosity_ultra::init();
     let mut log = Uart::init(p.SERCOM5, p.PA24, p.PA25);
     let mut led = Output::new(p.PD20, Level::High);
-    let _ = writeln!(log, "\npic32ck-curiosity-ultra eth_https (RNG {})", trng::CONSTRUCTION);
+    let _ = writeln!(log, "\npic32ck-curiosity-ultra-tls eth_https (RNG {})", trng::CONSTRUCTION);
 
     static mut HEAP_MEMORY: [MaybeUninit<u8>; HEAP_SIZE] = [MaybeUninit::uninit(); HEAP_SIZE];
     // SAFETY: once, before anything allocates; the memory is ours alone.
@@ -305,10 +304,7 @@ async fn main(spawner: Spawner) {
         provider.cipher_suites.retain(|suite| suite.suite() != first.suite());
         provider.cipher_suites.insert(0, first);
     }
-    let provider = Arc::new(provider);
-    let config = ServerConfig::builder_with_details(provider, Arc::new(Clock))
-        .with_safe_default_protocol_versions()
-        .and_then(|builder| builder.with_no_client_auth().with_single_cert(vec![CertificateDer::from(CERT)], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY))));
+    let config = tls::server_config(provider, CertificateDer::from(CERT), PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY)));
     let mut config = match config {
         Ok(config) => config,
         Err(e) => {
@@ -319,25 +315,14 @@ async fn main(spawner: Spawner) {
             }
         }
     };
-    config.send_tls13_tickets = 0;
+    config.time_provider = Arc::new(Clock);
     config.ignore_client_order = prefer.is_some();
     let config = Arc::new(config);
     let _ = writeln!(log, "TLS config in {} ms, heap {} of {}; preferring {:?}", start.elapsed().as_millis(), heap_used(), HEAP_SIZE, prefer.map(|s| s.suite()));
 
     let id = uid::unique_id();
     let mac = [0x02, id[1], id[2], id[3], id[4], id[5]];
-    let pins = Pins {
-        ref_clk: p.PC00,
-        mdc: p.PC03,
-        mdio: p.PC04,
-        crs_dv: p.PC10,
-        rx_er: p.PC09,
-        rxd0: p.PC07,
-        rxd1: p.PC06,
-        tx_en: p.PC11,
-        txd0: p.PC12,
-        txd1: p.PC13,
-    };
+    let pins = pic32ck_curiosity_ultra::eth_pins!(p);
     let Ok(ethernet) = Ethernet::new(p.ETH, Irqs, pins, p.PD21, QUEUE.init(PacketQueue::new()), mac, clocks::GEN_TIMER).await else {
         let _ = writeln!(log, "eth: no PHY");
         loop {

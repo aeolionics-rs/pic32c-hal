@@ -25,11 +25,10 @@
 use core::fmt::Write;
 use core::time::Duration;
 
-use can_hal::{BusErrorKind, BusState, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome, ReceiveEvents, SamplePoint, Statistics, TransmitId};
+use can_hal::{BusErrorKind, BusState, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome, ReceiveEvents, Statistics, TransmitId};
 use cortex_m_rt::entry;
 use panic_halt as _;
-use pic32ck_curiosity_ultra::can0::CycleClock;
-use pic32ck_curiosity_ultra::pic32c_hal::can::{BitTiming, Can, ClassicMessageRam, Config, InterruptHandler, Mode, State};
+use pic32ck_curiosity_ultra::pic32c_hal::can::{Can, ClassicMessageRam, Config, EmbassyClock, InterruptHandler, Mode, State};
 use pic32ck_curiosity_ultra::pic32c_hal::gpio::{Level, Output};
 use pic32ck_curiosity_ultra::pic32c_hal::{bind_interrupts, peripherals};
 use pic32ck_curiosity_ultra::time;
@@ -45,9 +44,9 @@ bind_interrupts!(struct Irqs {
 
 const BITRATE: u32 = 250_000;
 const EVENTS: usize = 64;
-type Channel = Can<CycleClock, EVENTS>;
+type Channel = Can<EmbassyClock, EVENTS>;
 
-static STATE: State<CycleClock, EVENTS> = State::new();
+static STATE: State<EmbassyClock, EVENTS> = State::new();
 static RAM: ConstStaticCell<ClassicMessageRam> = ConstStaticCell::new(ClassicMessageRam::new());
 
 /// What a phase saw.
@@ -59,11 +58,11 @@ struct Seen {
     /// The changes of bus state, in order (the first four).
     states: [Option<BusState>; 4],
     changes: usize,
-    outcome: Option<Outcome<u64>>,
+    outcome: Option<Outcome<embassy_time::Instant>>,
 }
 
 impl Seen {
-    fn note(&mut self, event: &Event<Frame, u64>, id: TransmitId) {
+    fn note(&mut self, event: &Event<Frame, embassy_time::Instant>, id: TransmitId) {
         match *event {
             Event::BusError(kind) => {
                 self.bus_errors += 1;
@@ -129,9 +128,7 @@ fn main() -> ! {
     time::init(cortex_m::Peripherals::take().unwrap());
     let mut log = Uart::init(peripherals.SERCOM5, peripherals.PA24, peripherals.PA25);
     let _ = writeln!(log, "\npic32ck-curiosity-ultra can_events: CAN1 at {BITRATE} bit/s, nobody acknowledging");
-    let kernel_hz = pic32ck_curiosity_ultra::pic32c_hal::clocks::generator_hz(clocks::GEN_CAN).unwrap_or(0);
-    let nominal = BitTiming::solve_nominal(kernel_hz, BITRATE, SamplePoint::from_per_mille(875)).unwrap();
-    let config = Config::new(nominal).with_mode(Mode::Normal).with_generator(clocks::GEN_CAN);
+    let config = Config::classic(clocks::GEN_CAN, BITRATE).unwrap().with_mode(Mode::Normal);
     let mut can = match Can::new(peripherals.CAN1, Irqs, peripherals.PB23, peripherals.PB24, RAM.take(), &STATE, config).and_then(|mut can| can.start().map(|()| can)) {
         Ok(can) => can,
         Err(e) => {

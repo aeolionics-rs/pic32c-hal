@@ -117,7 +117,7 @@ fn halt(log: &mut Uart, failures: u32, mut led: Output<'static>) -> ! {
     }
 }
 
-fn next(can: &mut Channel) -> Option<Event<Frame, u64>> {
+fn next(can: &mut Channel) -> Option<Event<Frame, embassy_time::Instant>> {
     can.receive_event_timeout(TIMEOUT).ok().flatten()
 }
 

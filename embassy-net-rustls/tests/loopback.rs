@@ -25,21 +25,14 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, Serve
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, ServerConfig, SignatureScheme};
 
 /// The examples' bench certificate and its key.
-static CERT: &[u8] = include_bytes!("../../examples/pic32ck-curiosity-ultra/certs/cert.der");
-static KEY: &[u8] = include_bytes!("../../examples/pic32ck-curiosity-ultra/certs/key.der");
+static CERT: &[u8] = include_bytes!("../../examples/pic32ck-curiosity-ultra-tls/certs/cert.der");
+static KEY: &[u8] = include_bytes!("../../examples/pic32ck-curiosity-ultra-tls/certs/key.der");
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
 const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
 
 fn server_config() -> Arc<ServerConfig> {
-    let mut config = ServerConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![CertificateDer::from(CERT)], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY)))
-        .unwrap();
-    config.send_tls13_tickets = 0;
-    Arc::new(config)
+    Arc::new(embassy_net_rustls::server_config(rustls_rustcrypto::provider(), CertificateDer::from(CERT), PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY))).unwrap())
 }
 
 /// Takes any certificate: the tests are of the connection.

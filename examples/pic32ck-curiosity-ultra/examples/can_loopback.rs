@@ -135,7 +135,7 @@ fn ids() -> [CanId; 2] {
     [CanId::new_standard(0x123).unwrap(), CanId::new_extended(0x1234_5678).unwrap()]
 }
 
-fn next(can: &mut Channel) -> Option<Event<Frame, u64>> {
+fn next(can: &mut Channel) -> Option<Event<Frame, embassy_time::Instant>> {
     can.receive_event_timeout(TIMEOUT).ok().flatten()
 }
 

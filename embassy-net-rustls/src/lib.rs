@@ -25,8 +25,8 @@
 //!
 //! Records the reader must send (a key update's answer, an alert) wait in a
 //! small buffer for the writer's next write or flush: the reader has no
-//! writer. The server sends no TLS 1.3 session tickets (`send_tls13_tickets
-//! = 0`), which would otherwise come out after the handshake.
+//! writer. The server sends no TLS 1.3 session tickets ([`server_config`]
+//! turns them off), which would otherwise come out after the handshake.
 //!
 //! The halves are embedded-io-async's `Read` and `Write`. Feature `picoserve`
 //! makes a [`TlsSocket`] a picoserve `Socket` too, to serve HTTPS; feature
@@ -47,13 +47,49 @@ use core::cell::RefCell;
 
 use embassy_net::tcp::{self, TcpReader, TcpSocket, TcpWriter};
 use embedded_io_async::{ErrorType, Read, Write};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, UnixTime};
 use rustls::server::{ServerConfig, UnbufferedServerConnection};
+use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, InsufficientSizeError, UnbufferedStatus};
 
 /// Bytes a TLS 1.3 record adds to its payload (header 5, content type 1, tag
 /// 16), with room to spare.
 pub const OVERHEAD: usize = 64;
 const PENDING: usize = 256;
+
+/// No time source: a server that issues no tickets and asks for no client
+/// certificate never needs one.
+#[derive(Debug)]
+struct NoClock;
+
+impl TimeProvider for NoClock {
+    fn current_time(&self) -> Option<UnixTime> {
+        None
+    }
+}
+
+/// A server's configuration for [`accept`]: one certificate and its key, no
+/// client certificates, no session tickets, and the cipher suites in
+/// `provider`'s order whatever the client prefers. (`cortex_m4::provider`
+/// has ChaCha20-Poly1305 first, the fastest in software there.)
+///
+/// It has no clock, which such a server never needs; set the configuration's
+/// `time_provider` to give it one.
+///
+/// # Errors
+///
+/// rustls's, if the provider can't use the key or lacks what a protocol
+/// version needs.
+pub fn server_config(provider: CryptoProvider, cert: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> Result<ServerConfig, rustls::Error> {
+    let mut config = ServerConfig::builder_with_details(Arc::new(provider), Arc::new(NoClock))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(alloc::vec![cert], key)?;
+    config.send_tls13_tickets = 0;
+    config.ignore_client_order = true;
+    Ok(config)
+}
 
 /// Why a connection failed.
 #[derive(Debug)]

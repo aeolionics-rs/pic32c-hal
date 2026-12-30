@@ -7,7 +7,7 @@ PL10 boards' examples). Python 3; the serial ones need pyserial
 (`uvx --with pyserial python vcom.py ...`, or `pip install pyserial`).
 
 Over the network (HOST is a board's address or mDNS name, CERT the bench
-certificate in `examples/pic32ck-curiosity-ultra/certs/cert.pem`; the TLS
+certificate in `examples/pic32ck-curiosity-ultra-tls/certs/cert.pem`; the TLS
 scripts verify the board against it, so for them HOST is the mDNS name,
 `pic32ck-` and the MAC's last three bytes in hex, `.local`):
 

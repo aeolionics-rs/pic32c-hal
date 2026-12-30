@@ -142,7 +142,7 @@ jobs:
         run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
       - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},can --examples -- -D warnings
-      - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},tls --example eth_https --example crypto_bench -- -D warnings
+      - run: cargo clippy --release -p pic32ck-curiosity-ultra-tls --target thumbv8m.main-none-eabihf --features ${{ matrix.board }} -- -D warnings
       - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},crypto-rng --example crypto_rng -- -D warnings
       - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},crypto-rng --example crypto_rng -- -D warnings
         env:
