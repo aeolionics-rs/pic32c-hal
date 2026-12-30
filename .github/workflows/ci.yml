@@ -57,6 +57,10 @@ jobs:
       # The bootloader's decision (pic32c-boot), a pure function.
       - run: cargo clippy -p pic32c-boot --all-targets -- -D warnings
       - run: cargo test -p pic32c-boot
+      # The TLS sockets, a client against a server.
+      - run: cargo clippy -p embassy-net-rustls --all-targets -- -D warnings
+      - run: cargo clippy -p embassy-net-rustls --features picoserve --all-targets -- -D warnings
+      - run: cargo test -p embassy-net-rustls --features picoserve
 
   # The HAL for each chip, every feature that chip has.
   chip:
@@ -137,7 +141,7 @@ jobs:
           EMBASSY_REV: ${{ inputs.embassy-rev }}
         run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
-      - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }} --examples -- -D warnings
+      - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},can --examples -- -D warnings
       - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},tls --example eth_https --example crypto_bench -- -D warnings
       - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},crypto-rng --example crypto_rng -- -D warnings
       - run: cargo clippy --release -p pic32ck-curiosity-ultra --target thumbv8m.main-none-eabihf --features ${{ matrix.board }},crypto-rng --example crypto_rng -- -D warnings

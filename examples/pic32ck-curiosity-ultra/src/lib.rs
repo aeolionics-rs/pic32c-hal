@@ -5,15 +5,17 @@
 //! Board support for the PIC32CK SG01 and GC01 Curiosity Ultra boards:
 //! [`boot!`], the [`clocks`], a [`uart`] log over the debugger's virtual COM
 //! port, [`time`] from the cycle counter, and [`init`], which starts
-//! pic32c-hal with these clocks. Choose the board with feature `sg01` or
-//! `gc01`.
+//! pic32c-hal with these clocks; with feature `can`, CAN0 on the board's
+//! transceiver (`can0`). Choose the board with feature `sg01` or `gc01`.
 //!
 //! pic32c-hal's bench programs are this crate's examples; what several of
-//! them share (CAN0 on the board's transceiver, mDNS, SNTP, TLS) is in
-//! `examples/common/`, not here.
+//! them share (their CAN rates, mDNS, SNTP) is in `examples/common/`, not
+//! here.
 
 #![no_std]
 
+#[cfg(feature = "can")]
+pub mod can0;
 pub mod clocks;
 
 /// pic32c-boot's mailbox between its bootloader and the program it boots:

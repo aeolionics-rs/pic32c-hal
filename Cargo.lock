@@ -694,6 +694,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-net-rustls"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "embassy-futures",
+ "embassy-net",
+ "embassy-net-driver-channel",
+ "embassy-time",
+ "embedded-io-async",
+ "getrandom 0.4.3",
+ "p256-cortex-m4",
+ "picoserve",
+ "pkcs8",
+ "rand_core 0.6.4",
+ "rustls",
+ "rustls-rustcrypto",
+ "salty",
+ "sec1",
+ "sha2",
+]
+
+[[package]]
 name = "embassy-sync"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -728,6 +750,7 @@ dependencies = [
  "critical-section",
  "document-features",
  "embassy-time-driver",
+ "embassy-time-queue-utils",
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1403,6 +1426,7 @@ dependencies = [
  "embassy-executor",
  "embassy-futures",
  "embassy-net",
+ "embassy-net-rustls",
  "embassy-sync 0.8.0",
  "embassy-sync 0.9.0",
  "embassy-time",
@@ -1422,14 +1446,12 @@ dependencies = [
  "pic32c-boot",
  "pic32c-hal",
  "picoserve",
- "pkcs8",
  "primeorder",
  "rand_core 0.10.1",
  "rand_core 0.6.4",
  "rustls",
  "rustls-rustcrypto",
  "salty",
- "sec1",
  "sha2",
  "sht4x",
  "sntpc",

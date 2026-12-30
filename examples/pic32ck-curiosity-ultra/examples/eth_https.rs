@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! HTTPS (spike): `eth_http`'s routes over TLS on port 443, two connections
-//! at a time, with rustls (unbuffered API, `RustCrypto`) and the board's
-//! `tls` adapter. Software crypto only, so it runs on the GC01 (no HSM).
+//! at a time, with rustls (unbuffered API, `RustCrypto`) and
+//! embassy-net-rustls. Software crypto only, so it runs on the GC01 (no HSM).
 //!
 //! - Certificate: `certs/cert.der`, a self-signed P-256 one for the bench
 //!   (both boards' mDNS names in its SAN), key `certs/key.der`. TEST ONLY.
@@ -47,15 +47,13 @@ mod net;
 #[path = "common/sntp.rs"]
 #[allow(dead_code, reason = "shared by several examples; each uses some of it")]
 mod sntp;
-#[path = "common/tls.rs"]
-#[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod tls;
 use embassy_executor::Spawner;
 use embassy_futures::join::join5;
 use embassy_net::iface::Iface;
 use embassy_net::iface::dhcpv4::DhcpConfig;
 use embassy_net::iface::slaac::SlaacConfig;
 use embassy_net::{Runner, Stack, StackStorage, StaticPool};
+use embassy_net_rustls as tls;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_alloc::TlsfHeap;
 use pic32c_hal::eth::{self, Ethernet, PacketQueue, Pins};
@@ -293,7 +291,7 @@ async fn main(spawner: Spawner) {
     unsafe { HEAP.init((&raw mut HEAP_MEMORY) as usize, HEAP_SIZE) };
 
     let start = Instant::now();
-    let mut provider = tls::provider();
+    let mut provider = tls::cortex_m4::provider();
     // ChaCha20-Poly1305 first (the provider's order), and the server's order
     // wins: in software on the M33 it moves 1.4 MB/s, AES-128-GCM 0.38.
     // `TLS_PREFER` at build time changes it: `aes128`, or `client` (the
