@@ -6,8 +6,8 @@
 //! [`boot!`], the [`clocks`], a [`uart`] log over the debugger's virtual COM
 //! port, [`time`] from the cycle counter, and [`init`], which starts
 //! pic32c-hal with these clocks; [`eth_pins!`], the Ethernet PHY's pins; with
-//! feature `can`, CAN0 on the board's transceiver (`can0`). Choose the board
-//! with feature `sg01` or `gc01`. Feature `memory-x`, on by default, gives the
+//! feature `can`, both CAN ports (`can0`, `can1`). Choose the board with
+//! feature `sg01` or `gc01`. Feature `memory-x`, on by default, gives the
 //! linker a `memory.x` with the whole chip in it: a program with its own turns
 //! it off.
 //!
@@ -18,7 +18,7 @@
 #![no_std]
 
 #[cfg(feature = "can")]
-pub mod can0;
+mod can;
 pub mod clocks;
 
 /// pic32c-boot's mailbox between its bootloader and the program it boots:
@@ -32,6 +32,8 @@ pub const BOOT_API: usize = 0x0800_FFE0;
 pub mod time;
 pub mod uart;
 
+#[cfg(feature = "can")]
+pub use can::{can0, can1};
 pub use pic32c_hal;
 pub use pic32c_hal::boot;
 pub use pic32c_hal::pac;

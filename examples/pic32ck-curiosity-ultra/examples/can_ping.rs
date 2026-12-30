@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! CAN0 on a real bus at 250 kbit/s (FD at 500 kbit/s and 2 Mbit/s when
-//! built with `CAN_FD=1`; `can_echo` must be built the same way), against a node
+//! built with `CAN_FD=1`; `can_echo` must be built the same way; CAN1 with
+//! `CAN_PORT=1`), against a node
 //! running `can_echo` (which sends each frame back with its identifier's top bit
 //! set).
 //!
@@ -63,14 +64,14 @@ fn main() -> ! {
     let mut log = Uart::init(peripherals.SERCOM5, peripherals.PA24, peripherals.PA25);
     let _ = writeln!(log, "\npic32ck-curiosity-ultra ping: CPU {} Hz", pic32ck_curiosity_ultra::pic32c_hal::clocks::generator_hz(0).unwrap_or(0));
     if can_bus::FD {
-        let _ = writeln!(log, "FD, {} and {} bit/s", can_bus::FD_RATES.0, can_bus::FD_RATES.1);
+        let _ = writeln!(log, "{}, FD, {} and {} bit/s", can_bus::PORT, can_bus::FD_RATES.0, can_bus::FD_RATES.1);
     } else {
-        let _ = writeln!(log, "classic, {} bit/s", can_bus::CLASSIC_RATE);
+        let _ = writeln!(log, "{}, classic, {} bit/s", can_bus::PORT, can_bus::CLASSIC_RATE);
     }
-    let mut can = match can_bus::open_bus(peripherals.CAN0, Mode::Normal, peripherals.PB16, peripherals.PB17) {
+    let mut can = match can_bus::open_bus((peripherals.CAN0, peripherals.PB16, peripherals.PB17), (peripherals.CAN1, peripherals.PB23, peripherals.PB24), Mode::Normal) {
         Ok(can) => can,
         Err(e) => {
-            let _ = writeln!(log, "CAN0: {e:?}");
+            let _ = writeln!(log, "{}: {e:?}", can_bus::PORT);
             halt(&mut log, 1, led);
         }
     };
