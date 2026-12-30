@@ -25,31 +25,37 @@ bench = false
 
 [[example]]
 name = "can_loopback"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_listen"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_ping"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_events"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_auto_recover"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_echo"
+required-features = ["can"]
 test = false
 bench = false
 
@@ -130,8 +136,18 @@ bench = false
 
 [[example]]
 name = "flash_ecc"
+required-features = ["hard-fault"]
 test = false
 bench = false
+
+[features]
+# The `can` module: CAN0 and CAN1 on the board's transceivers, ready to use. It
+# takes both controllers' interrupts.
+can = ["pic32c-hal/can-hal", "pic32c-hal/embassy-time", "dep:static_cell"]
+# Hard faults reported on the virtual COM port. It builds the HAL with
+# `flash-ecc-hard-fault`, so flash reads return ECC errors, and the crate
+# defines `pic32c_hal_hard_fault` for every other fault.
+hard-fault = ["pic32c-hal/flash-ecc-hard-fault"]
 
 [dependencies]
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
@@ -140,9 +156,8 @@ cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
 critical-section = "1.2.0"
 embassy-time = "0.5.1"
-# `flash-ecc-hard-fault`: flash reads return ECC errors; the crate defines
-# `pic32c_hal_hard_fault` for every other fault.
-pic32c-hal = { path = "../../pic32c-hal", features = ["can-hal", "exti", "flash-ecc-hard-fault", "pic32cm5112sg00100", "rt", "time-driver", "unstable-pac", "usb"] }
+pic32c-hal = { path = "../../pic32c-hal", features = ["pic32cm5112sg00100", "rt", "time-driver", "unstable-pac"] }
+static_cell = { version = "2.1.1", optional = true }
 
 # What the examples use.
 [dev-dependencies]
@@ -159,6 +174,8 @@ sht4x = { version = "0.2.0", features = ["embedded-hal-async"] }
 embedded-storage = "0.3.2"
 embedded-storage-async = "0.4.2"
 panic-halt = "1.0.0"
+# The HAL again, with the features the examples use beyond the library's.
+pic32c-hal = { path = "../../pic32c-hal", features = ["exti", "usb"] }
 static_cell = "2.1.1"
 
 [lints]

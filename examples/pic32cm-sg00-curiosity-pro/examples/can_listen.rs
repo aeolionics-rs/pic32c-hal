@@ -18,14 +18,13 @@ use can_hal::{BusStatus, CanId, Event, Frame, ReceiveEvents, Statistics};
 use cortex_m_rt::entry;
 use panic_halt as _;
 use pic32c_hal::can::Mode;
+use pic32cm_sg00_curiosity_pro::can0;
 use pic32cm_sg00_curiosity_pro::{Log, micros};
-
-#[path = "common/can.rs"]
-#[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can;
 
 pic32cm_sg00_curiosity_pro::boot!();
 
+/// The bus's bit rate.
+const BITRATE: u32 = 250_000;
 /// The frames logged in full.
 const SHOWN: u32 = 40;
 
@@ -33,8 +32,8 @@ const SHOWN: u32 = 40;
 fn main() -> ! {
     let peripherals = pic32cm_sg00_curiosity_pro::init();
     let mut log = Log::init(peripherals.SERCOM4, peripherals.PD19, peripherals.PD20);
-    let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro listen: CAN0, {} bit/s, bus monitoring", can::CLASSIC_RATE);
-    let mut can = match can::open(peripherals.CAN0, can::CLASSIC_RATE, Mode::Silent, peripherals.PA11, peripherals.PA10) {
+    let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro listen: CAN0, {BITRATE} bit/s, bus monitoring");
+    let mut can = match can0::open(peripherals.CAN0, BITRATE, Mode::Silent, peripherals.PA11, peripherals.PA10) {
         Ok(can) => can,
         Err(e) => {
             let _ = writeln!(log, "CAN0: {e:?}");

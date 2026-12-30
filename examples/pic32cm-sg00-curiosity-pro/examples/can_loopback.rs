@@ -31,78 +31,32 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use core::task::{Context, RawWaker, RawWakerVTable, Waker};
 use core::time::Duration;
 
-use can_hal::{AsyncReceiveEvents, BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Filter, Filterable, Frame, Outcome, ReceiveEvents, SamplePoint};
+use can_hal::{AsyncReceiveEvents, BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Filter, Filterable, Frame, Outcome, ReceiveEvents};
 use cortex_m_rt::entry;
 use panic_halt as _;
-use pic32c_hal::can::{BitTiming, Can, Config, EXTENDED_FILTERS, Error, FdMessageRam, InterruptHandler, Mode, STANDARD_FILTERS, State};
+use pic32c_hal::can::{Config, EXTENDED_FILTERS, Error, Mode, STANDARD_FILTERS};
 use pic32c_hal::gpio::{Level, Output};
-use pic32c_hal::uart::{self, Uart};
-use pic32c_hal::{bind_interrupts, peripherals};
-use pic32cm_sg00_curiosity_pro::GEN_CAN;
-use static_cell::ConstStaticCell;
+use pic32cm_sg00_curiosity_pro::can0::{self, Channel};
+use pic32cm_sg00_curiosity_pro::{GEN_CAN, Log};
 
 pic32cm_sg00_curiosity_pro::boot!();
 
-bind_interrupts!(struct Irqs {
-    CAN0_INT0 => InterruptHandler<peripherals::CAN0>;
-});
-
-/// embassy-time as the driver's clock.
-struct TimeClock;
-
-impl pic32c_hal::can::Clock for TimeClock {
-    type Instant = embassy_time::Instant;
-
-    fn now() -> embassy_time::Instant {
-        embassy_time::Instant::now()
-    }
-
-    fn deadline(timeout: Duration) -> embassy_time::Instant {
-        embassy_time::Instant::now() + embassy_time::Duration::from_micros(u64::try_from(timeout.as_micros()).unwrap_or(u64::MAX))
-    }
-
-    fn has_passed(deadline: &embassy_time::Instant) -> bool {
-        embassy_time::Instant::now() >= *deadline
-    }
-}
-
-const EVENTS: usize = 64;
-type Channel = Can<TimeClock, EVENTS>;
-
-static STATE: State<TimeClock, EVENTS> = State::new();
-static RAM: ConstStaticCell<FdMessageRam> = ConstStaticCell::new(FdMessageRam::new());
-
 const TIMEOUT: Duration = Duration::from_millis(100);
-
-struct Log<'d>(Uart<'d, pic32c_hal::mode::Blocking>);
-
-impl Write for Log<'_> {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        for line in s.split_inclusive('\n') {
-            self.0.blocking_write(line.trim_end_matches('\n').as_bytes());
-            if line.ends_with('\n') {
-                self.0.blocking_write(b"\r\n");
-            }
-        }
-        Ok(())
-    }
-}
 
 #[entry]
 fn main() -> ! {
     let p = pic32cm_sg00_curiosity_pro::init();
     let led = Output::new(p.PA20, Level::High);
-    let mut log = Log(Uart::new_blocking(p.SERCOM4, p.PD19, p.PD20, uart::Config::default()).unwrap());
+    let mut log = Log::init(p.SERCOM4, p.PD19, p.PD20);
     let kernel_hz = pic32c_hal::clocks::generator_hz(GEN_CAN).unwrap_or(0);
     let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro can_loopback: CPU {} Hz, CAN kernel {kernel_hz} Hz", pic32c_hal::clocks::generator_hz(0).unwrap_or(0));
-    let nominal = BitTiming::solve_nominal(kernel_hz, 500_000, SamplePoint::from_per_mille(875)).unwrap();
-    let data = BitTiming::solve_data(kernel_hz, 2_000_000, SamplePoint::from_per_mille(800)).unwrap();
+    let config = Config::fd(GEN_CAN, 500_000, 2_000_000).unwrap().with_mode(Mode::SilentLoopback);
+    let (nominal, data) = (config.nominal, config.data.unwrap());
     let _ = writeln!(log, "nominal {nominal:?}: {} bit/s; data {data:?}: {} bit/s", nominal.bitrate(kernel_hz), data.bitrate(kernel_hz));
-    let config = Config::new(nominal).with_data(data).with_mode(Mode::SilentLoopback).with_generator(GEN_CAN);
-    let mut can = match Can::new(p.CAN0, Irqs, p.PA11, p.PA10, RAM.take(), &STATE, config).and_then(|mut can| can.start().map(|()| can)) {
+    let mut can = match can0::open_with(p.CAN0, config, p.PA11, p.PA10) {
         Ok(can) => can,
         Err(e) => {
-            let _ = writeln!(log, "Can::new: {e:?}");
+            let _ = writeln!(log, "CAN0: {e:?}");
             halt(&mut log, 1, led);
         }
     };
@@ -130,7 +84,7 @@ fn main() -> ! {
 
 /// Blinks LED0 for ever: slowly if `failures` is 0, fast otherwise.
 fn halt(log: &mut Log, failures: u32, mut led: Output<'static>) -> ! {
-    log.0.blocking_flush();
+    log.flush();
     let period = if failures == 0 { 500 } else { 100 };
     loop {
         led.toggle();

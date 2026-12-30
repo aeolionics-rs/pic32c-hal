@@ -31,21 +31,21 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
-use can::Channel;
 use can_hal::{BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome, ReceiveEvents, Statistics, TransmitId};
 use cortex_m_rt::entry;
 use embassy_time::block_for;
 use panic_halt as _;
 use pic32c_hal::can::Mode;
 use pic32c_hal::gpio::{Level, Output};
+use pic32cm_sg00_curiosity_pro::can0::Channel;
 use pic32cm_sg00_curiosity_pro::{Log, micros};
-
-#[path = "common/can.rs"]
-#[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can;
+use pic32cm_sg00_curiosity_pro::{can0, can1};
 
 pic32cm_sg00_curiosity_pro::boot!();
 
+/// The classic bus's bit rate, and the FD one's: nominal and data.
+const BITRATE: u32 = 250_000;
+const FD_RATES: (u32, u32) = (500_000, 2_000_000);
 const ROUNDS: u32 = 10;
 const TIMEOUT: Duration = Duration::from_millis(100);
 /// The pings' IDs: one of each kind, and the eight sent at once.
@@ -88,11 +88,11 @@ fn main() -> ! {
     let led = Output::new(peripherals.PA20, Level::High);
     let mut log = Log::init(peripherals.SERCOM4, peripherals.PD19, peripherals.PD20);
     let opened = if FD {
-        let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro ping: CAN1, FD, {} and {} bit/s", can::FD_RATES.0, can::FD_RATES.1);
-        can::open_fd(peripherals.CAN1, Mode::Normal, peripherals.PD13, peripherals.PD12)
+        let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro ping: CAN1, FD, {} and {} bit/s", FD_RATES.0, FD_RATES.1);
+        can1::open_fd(peripherals.CAN1, FD_RATES.0, FD_RATES.1, Mode::Normal, peripherals.PD13, peripherals.PD12)
     } else {
-        let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro ping: CAN0, classic, {} bit/s", can::CLASSIC_RATE);
-        can::open(peripherals.CAN0, can::CLASSIC_RATE, Mode::Normal, peripherals.PA11, peripherals.PA10)
+        let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro ping: CAN0, classic, {BITRATE} bit/s");
+        can0::open(peripherals.CAN0, BITRATE, Mode::Normal, peripherals.PA11, peripherals.PA10)
     };
     let mut can = match opened {
         Ok(can) => can,

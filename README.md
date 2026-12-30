@@ -377,7 +377,10 @@ The plan is to publish to crates.io once these have stabilized.
   38, its four vectors under the SG00's names.
 - `examples/pic32cm-sg00-curiosity-pro`: board support for the SG00
   Curiosity Pro (EV53V42A; VCOM on SERCOM4 PD19/PD20, LED0 PA20, LED1
-  PA18, SW0 PB07, SW1 PB11), examples `blink`, `uart_echo`, `watchdog`
+  PA18, SW0 PB07, SW1 PB11). Feature `can` adds CAN0 on J502 and CAN1 on
+  J503, ready to open as classic or FD channels (`can0` and
+  `can1`), and feature `hard-fault` reports hard faults on the VCOM,
+  with the HAL's `flash-ecc-hard-fault`. Examples `blink`, `uart_echo`, `watchdog`
   (with the unique ID), `can_loopback` (internal loopback, and the
   acceptance filters), `can_listen`
   (bus monitoring), `can_ping` (against an echo node; with
@@ -395,16 +398,16 @@ The plan is to publish to crates.io once these have stabilized.
   drives it), `flash` and `flash_async`
   (scratch pages at offsets 0x7_C000 and 0x4_0000), `flash_ecc` (reads
   meeting ECC errors made by the FCR's fault injection, and a bad word
-  read outside the driver reaching the board's `HardFault` report; the
-  board crate builds the HAL with `flash-ecc-hard-fault`), `i2c` (an `SHT4x`
+  read outside the driver reaching the board's `HardFault` report), `i2c` (an `SHT4x`
   and a BMP280 or BME280 wired to EXT1 or the mikroBUS socket; the board
   has no I2C device of its own), `gpio` (the board alone), `open_drain`
   and `nmi` (PD01 jumpered to PD00, the NMI pin: EXT1 pins 11 and 12) and
   `uart_flow` (RTS/CTS on SERCOM3, PD09 and PA00-PA02, against a Curiosity
   Ultra's `uart_peer`). Build with `cargo build
   --release -p pic32cm-sg00-curiosity-pro --target thumbv8m.base-none-eabi
-  --example blink`; flash with pyOCD and the PIC32CM-SG00_DFP pack, the
-  board's debugger in CMSIS-DAP mode. All pass on the board: 1,002-1,003
+  --example blink` (the CAN programs also need `--features can`, and
+  `flash_ecc` `--features hard-fault`); flash with pyOCD and the
+  PIC32CM-SG00_DFP pack, the board's debugger in CMSIS-DAP mode. All pass on the board: 1,002-1,003
   ms a tick for a minute, 20,000 bytes echoed intact at 115,200 baud, the
   watchdog's tests and reset, every classic and FD frame through CAN0 at
   500 kbit/s and 2 Mbit/s; `dma`'s copies (16 KiB of words at 53 MB/s,
