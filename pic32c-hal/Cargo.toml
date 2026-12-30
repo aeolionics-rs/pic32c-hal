@@ -78,6 +78,9 @@ usbhs = ["dep:embassy-usb-driver", "dep:embassy-time"]
 # CAN0 and CAN1 as can-hal channels (`can`). Named for the traits, leaving
 # room for an `embedded-can` feature beside it.
 can-hal = ["dep:can-common", "dep:can-hal"]
+# `can::EmbassyClock`: embassy-time as a CAN channel's clock. The application
+# needs a time driver.
+embassy-time = ["dep:embassy-time"]
 # The TRNG as `embassy-crypto`'s global random number driver (PIC32CK only).
 # It takes the TRNG out of `Peripherals`. What it hands out is the
 # application's choice at build time, through the `PIC32C_HAL_RNG`

@@ -16,6 +16,8 @@
 //!   which checks at compile time that the vectors call their handlers;
 //! - [`adc`]: the 12-bit ADC, one read at a time, blocking or async, from
 //!   the pins, the bandgap and the temperature sensor;
+//! - `boot!` (the PIC32CK and the SG00): the boot flash vector and the SRAM
+//!   initialisation a program in program flash needs;
 //! - [`cache`]: the L1 cache in front of flash, on by default;
 //! - [`dac`]: the GV00's 10-bit DAC;
 //! - [`eth`] (feature `eth`): the Ethernet MAC, as an embassy-net driver;
@@ -80,6 +82,8 @@ mod chip;
 #[cfg_attr(adc_u2204, path = "adc_u2204.rs")]
 #[cfg(any(adc_msh, adc_06272, adc_u2204))]
 pub mod adc;
+#[cfg(any(pic32ck, pic32cm_sg))]
+mod boot;
 #[cfg(cmcc)]
 pub mod cache;
 #[cfg(all(feature = "can-hal", mcan))]

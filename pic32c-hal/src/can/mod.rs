@@ -29,20 +29,24 @@
 //! [`Can::new`] takes the controller, its interrupt binding, its pins, its
 //! message RAM ([`ClassicMessageRam`] for a classic channel,
 //! [`FdMessageRam`] for an FD one) and a [`State`], both `static`s, and
-//! feeds the kernel clock from [`Config`]'s generator. Solve the bit timing
-//! for that generator's rate ([`clocks::generator_hz`](crate::clocks::generator_hz)).
+//! feeds the kernel clock from [`Config`]'s generator. [`Config::classic`] and
+//! [`Config::fd`] solve the usual bit timings for that generator's rate; for
+//! others, solve [`BitTiming`]s for it
+//! ([`clocks::generator_hz`](crate::clocks::generator_hz)) and give them to
+//! [`Config::new`]. The channel's [`Clock`] can be embassy-time's,
+//! `EmbassyClock` (feature `embassy-time`).
 //!
 //! ```ignore
 //! bind_interrupts!(struct Irqs { CAN0 => can::InterruptHandler<peripherals::CAN0>; });
-//! static STATE: State<MyClock, 32> = State::new();
+//! static STATE: State<EmbassyClock, 32> = State::new();
 //! static RAM: ClassicMessageRam = ClassicMessageRam::new();
 //!
-//! let hz = clocks::generator_hz(2).unwrap();
-//! let nominal = BitTiming::solve_nominal(hz, 250_000, SamplePoint::from_per_mille(875))?;
-//! let mut can = Can::new(p.CAN0, Irqs, p.PB16, p.PB17, &RAM, &STATE, Config::new(nominal).with_generator(2))?;
+//! let mut can = Can::new(p.CAN0, Irqs, p.PB16, p.PB17, &RAM, &STATE, Config::classic(2, 250_000)?)?;
 //! can.start()?;
 //! ```
 
+#[cfg(feature = "embassy-time")]
+mod clock;
 mod frame;
 pub(crate) mod instance;
 mod order;
@@ -59,8 +63,10 @@ use crate::Peri;
 use crate::gpio;
 use crate::interrupt::typelevel::{Binding, Handler, Interrupt as _};
 
-use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, Statistics, TransmitId, TryTransmitError};
+use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus, CanFrame, CanId, ConfirmedTransmit, ErrorCounters, Event, Filter, Filterable, Frame, ReceiveEvents, SamplePoint, Statistics, TransmitId, TryTransmitError};
 
+#[cfg(feature = "embassy-time")]
+pub use clock::EmbassyClock;
 pub use instance::{Instance, InterruptHandler, RxPin, TxPin};
 pub use registers::{ClassicMessageRam, EXTENDED_FILTERS, FdMessageRam, MessageRam, STANDARD_FILTERS};
 pub use state::State;
@@ -135,7 +141,44 @@ pub struct Config {
     pub auto_recover: bool,
 }
 
+/// Where [`Config::classic`] and [`Config::fd`] sample a nominal bit, 87.5 %,
+/// and a data phase bit, 80 %.
+const NOMINAL_SAMPLE_POINT: SamplePoint = SamplePoint::from_per_mille(875);
+const DATA_SAMPLE_POINT: SamplePoint = SamplePoint::from_per_mille(800);
+
 impl Config {
+    /// A normal channel of classic frames at `bitrate`, sampled at 87.5 %,
+    /// its kernel clock from `generator`, whose rate the timing is solved
+    /// for: call it after [`init`](crate::init).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoClock`] if the generator isn't running, and
+    /// [`Error::InvalidTiming`] if its rate can't give `bitrate`.
+    pub fn classic(generator: usize, bitrate: u32) -> Result<Self, Error> {
+        Self::classic_at(kernel_hz(generator)?, generator, bitrate)
+    }
+
+    /// As [`classic`](Self::classic), but taking FD frames too, their data
+    /// phase at `data_bitrate`, sampled at 80 %. Needs an [`FdMessageRam`].
+    ///
+    /// # Errors
+    ///
+    /// As [`classic`](Self::classic), for either rate.
+    pub fn fd(generator: usize, bitrate: u32, data_bitrate: u32) -> Result<Self, Error> {
+        Self::fd_at(kernel_hz(generator)?, generator, bitrate, data_bitrate)
+    }
+
+    /// [`classic`](Self::classic) from `generator` at `hz`.
+    fn classic_at(hz: u32, generator: usize, bitrate: u32) -> Result<Self, Error> {
+        Ok(Self::new(BitTiming::solve_nominal(hz, bitrate, NOMINAL_SAMPLE_POINT)?).with_generator(generator))
+    }
+
+    /// [`fd`](Self::fd) from `generator` at `hz`.
+    fn fd_at(hz: u32, generator: usize, bitrate: u32, data_bitrate: u32) -> Result<Self, Error> {
+        Ok(Self::classic_at(hz, generator, bitrate)?.with_data(BitTiming::solve_data(hz, data_bitrate, DATA_SAMPLE_POINT)?))
+    }
+
     /// A normal channel with the given timing, retrying frames until sent.
     #[must_use]
     pub const fn new(nominal: BitTiming) -> Self {
@@ -204,6 +247,11 @@ impl Config {
         self.auto_recover = auto_recover;
         self
     }
+}
+
+/// `generator`'s rate.
+fn kernel_hz(generator: usize) -> Result<u32, Error> {
+    crate::clocks::generator_hz(generator).ok_or(Error::NoClock)
 }
 
 /// The errors of this backend.
@@ -999,5 +1047,44 @@ mod recovery_tests {
         // Not bus-off, whether on the bus or stopped.
         assert!(!starts_recovery(0, 0));
         assert!(!starts_recovery(0, CCCR_INIT));
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::{BitTiming, Config, Error, Mode};
+
+    /// The timings the boards' CAN set-ups solved for themselves, from the
+    /// kernel clocks they run: 80 MHz (PIC32CK) and 40 MHz (PIC32CM SG00).
+    #[test]
+    fn classic_samples_at_87_5_per_cent() {
+        for hz in [40_000_000, 80_000_000] {
+            let config = Config::classic_at(hz, 3, 250_000).unwrap();
+            assert_eq!(config.nominal.bitrate(hz), 250_000);
+            let (before, after) = (1 + u32::from(config.nominal.seg1()), u32::from(config.nominal.seg2()));
+            assert_eq!(before * 1000 / (before + after), 875);
+            assert_eq!((config.generator, config.data, config.mode), (3, None, Mode::Normal));
+        }
+    }
+
+    #[test]
+    fn fd_samples_its_data_phase_at_80_per_cent() {
+        let config = Config::fd_at(80_000_000, 2, 500_000, 2_000_000).unwrap();
+        assert_eq!(config.nominal, BitTiming::nominal(1, 139, 20, 20).unwrap());
+        assert_eq!(config.data, Some(BitTiming::data(1, 31, 8, 8).unwrap()));
+        let data = Config::fd_at(40_000_000, 2, 500_000, 2_000_000).unwrap().data.unwrap();
+        assert_eq!((data.bitrate(40_000_000), data.sample_offset()), (2_000_000, 16));
+    }
+
+    #[test]
+    fn a_rate_the_clock_cannot_give_is_refused() {
+        assert_eq!(Config::classic_at(80_000_000, 2, 300_001), Err(Error::InvalidTiming));
+        assert_eq!(Config::fd_at(80_000_000, 2, 500_000, 3_000_001), Err(Error::InvalidTiming));
+    }
+
+    /// No clocks are set up on the host.
+    #[test]
+    fn needs_the_generator_running() {
+        assert_eq!(Config::classic(2, 250_000), Err(Error::NoClock));
     }
 }

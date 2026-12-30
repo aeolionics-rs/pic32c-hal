@@ -23,7 +23,6 @@
 pub use pic32c_hal;
 pub use pic32c_hal::pac;
 
-use pic32c_hal::mode::Blocking;
 use pic32c_hal::uart::{self, Uart};
 use pic32c_hal::{Peri, peripherals};
 
@@ -41,7 +40,7 @@ pub fn init() -> pic32c_hal::Peripherals {
 
 /// The virtual COM port as a blocking log (115,200 baud), `\n` sent as
 /// `\r\n`.
-pub struct Log(Uart<'static, Blocking>);
+pub struct Log(uart::Log<'static>);
 
 impl Log {
     /// The log on SERCOM1, TX PB00 and RX PB01.
@@ -52,24 +51,18 @@ impl Log {
     /// 115,200 baud.
     #[must_use]
     pub fn init(sercom: Peri<'static, peripherals::SERCOM1>, tx: Peri<'static, peripherals::PB00>, rx: Peri<'static, peripherals::PB01>) -> Self {
-        Self(Uart::new_blocking(sercom, tx, rx, uart::Config::default()).expect("115,200 baud from 24 MHz"))
+        Self(uart::Log::new(Uart::new_blocking(sercom, tx, rx, uart::Config::default()).expect("115,200 baud from 24 MHz")))
     }
 
     /// Waits until everything written has gone out.
     pub fn flush(&mut self) {
-        self.0.blocking_flush();
+        self.0.flush();
     }
 }
 
 impl core::fmt::Write for Log {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        for line in s.split_inclusive('\n') {
-            self.0.blocking_write(line.trim_end_matches('\n').as_bytes());
-            if line.ends_with('\n') {
-                self.0.blocking_write(b"\r\n");
-            }
-        }
-        Ok(())
+        self.0.write_str(s)
     }
 }
 

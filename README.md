@@ -64,6 +64,8 @@ The plan is to publish to crates.io once these have stabilized.
     data register, paced by its DMA `Request` (SERCOMs named; others by
     index). Dropping a transfer stops it. CAN, Ethernet and USB have bus
     masters of their own and don't use it.
+  - `boot!`: the two words the boot ROM starts from, and the SRAM's first
+    write, for a program in program flash (the SG00's too).
   - `cache`: the CMCC, the L1 cache in front of flash; `init` turns it on
     unless `Config.cache` says not to, and the flash driver invalidates it.
   - `can` (feature `can-hal`): CAN0 and CAN1, Bosch `M_CAN` controllers,
@@ -73,7 +75,10 @@ The plan is to publish to crates.io once these have stabilized.
     the controller, a `bind_interrupts!` type, TX and RX pins typed from the
     pin multiplexing table, message RAM (`ClassicMessageRam` or
     `FdMessageRam`, sized for its filter lists) and a `State`, and feeds the
-    kernel clock from the generator its `Config` names (2 by default). The
+    kernel clock from the generator its `Config` names (2 by default).
+    `Config::classic` and `Config::fd` solve the timing for the bit rates
+    given, sampled at 87.5 % and the data phase at 80 %, and `EmbassyClock`
+    (feature `embassy-time`) is embassy-time as the channel's `Clock`. The
     feature is named for the traits, leaving room for an `embedded-can` one.
     Transmit ordering, the event queue, the bit-timing solver and `Clock`
     come from can-common (aeolionics-rs/can-common), a git dependency.
@@ -679,8 +684,6 @@ PIC32CM SG00:
   word writes), and the M23 ignored them on the bench: `set_priority`
   does nothing there. Needs a word-write path (or a cortex-m fix) before
   anything relies on priorities.
-- `boot!` (BFM stage-0 and the SRAM ECC `__pre_init`) is the same in both
-  board crates: a candidate for the HAL.
 - PD00/PD01's I/O set: the ATDF gives them none, the data sheet's table
   7-11 says set 1 (with PC15/PC14); the chip file puts them in set 3 (with
   PC12/PC13). Only PD00/PD01 together have run.
