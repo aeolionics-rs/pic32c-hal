@@ -363,7 +363,9 @@ fn all_at_once(can: &mut Channel, log: &mut Uart) -> u32 {
         if CLASSIC {
             Frame::Can(CanFrame::new(id, &[n; 8]).unwrap())
         } else {
-            Frame::Fd(CanFdFrame::new(id, &[n; 64], true, false).unwrap())
+            // No bit-rate switching: a frame then takes over 1 ms, so the
+            // first is still on its way when the last is handed over.
+            Frame::Fd(CanFdFrame::new(id, &[n; 64], false, false).unwrap())
         }
     };
     let mut ids = [TransmitId(0); MAX];

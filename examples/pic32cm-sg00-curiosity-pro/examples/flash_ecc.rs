@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! `pic32c-hal`'s `flash` reads meeting ECC errors on the SG00, with the
-//! `flash-ecc-hard-fault` feature (the board crate turns it on), made with
+//! `flash-ecc-hard-fault` feature (which the board crate's `hard-fault` turns on), made with
 //! the FCR's fault injection (DS60001921 section 33.2.7) instead of a torn
 //! write, on the first page of the `flash` example's top scratch area
 //! (offset `0x7_C000`).
