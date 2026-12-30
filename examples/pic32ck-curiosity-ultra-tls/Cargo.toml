@@ -1,0 +1,79 @@
+[package]
+name = "pic32ck-curiosity-ultra-tls"
+description = "Bench programs for TLS on the PIC32CK Curiosity Ultra boards: an HTTPS server, and the cost of its handshake's cryptography"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Apart from the board crate's examples: these need a global allocator, and
+# their C and assembly build with arm-none-eabi-gcc, which must be on the PATH.
+[[bin]]
+name = "eth_https"
+test = false
+bench = false
+
+[[bin]]
+name = "crypto_bench"
+test = false
+bench = false
+
+[features]
+# The board, exactly one.
+sg01 = ["pic32ck-curiosity-ultra/sg01"]
+gc01 = ["pic32ck-curiosity-ultra/gc01"]
+
+[dependencies]
+pic32ck-curiosity-ultra = { path = "../pic32ck-curiosity-ultra" }
+# The TRNG as embassy-crypto's random number driver, for getrandom's backend.
+pic32c-hal = { path = "../../pic32c-hal", features = ["embassy-crypto-rng", "eth", "rt", "time-driver"] }
+embassy-crypto = "0.1.0"
+# Its getrandom calls go to embassy-crypto's random number driver through the
+# custom backend (`.cargo/config.toml` sets `getrandom_backend="custom"`).
+getrandom = { version = "0.4.3", default-features = false, features = ["sys_rng"] }
+cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
+critical-section = "1.2.0"
+embedded-alloc = { version = "0.7.0", default-features = false, features = ["tlsf"] }
+panic-halt = "1.0.0"
+static_cell = "2.1.1"
+heapless = "0.9"
+# eth_https's: the TLS sockets and the crypto provider, and rustls's
+# unbuffered API with RustCrypto.
+embassy-net-rustls = { path = "../../embassy-net-rustls", features = ["cortex-m4", "picoserve"] }
+rustls = { version = "0.23.46", default-features = false }
+rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc", "zeroize"] }
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
+embassy-futures = "0.1.2"
+embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "icmp-ping-reply", "ipv4", "ipv6", "medium-ethernet", "multicast", "slaac", "tcp", "tcp-listener", "udp"] }
+embassy-sync = "0.9.0"
+embassy-time = "0.5.1"
+picoserve = { version = "0.21.0", default-features = false, features = ["embassy"] }
+# The stack's tables: two HTTPS sockets and a listener, and the UDP sockets of
+# SNTP, mDNS and the DNS client.
+xarxa = { version = "0.15.0", default-features = false, features = ["tcp-socket-count-4", "tcp-listener-count-3", "udp-socket-count-4"] }
+sntpc = { version = "0.11.0", default-features = false }
+edge-mdns = { version = "0.9.0", default-features = false, features = ["io"] }
+# edge-mdns 0.9 takes embassy-sync 0.8, and its buffers and signal want that one's mutexes
+# (embassy main is at 0.9).
+embassy-sync-08 = { package = "embassy-sync", version = "0.8.0" }
+edge-nal = "0.7.0"
+edge-nal-embassy = { version = "0.9.0", default-features = false, features = ["medium-ethernet", "multicast", "proto-ipv4", "proto-ipv6", "udp"] }
+rand-core-010 = { package = "rand_core", version = "0.10.1", default-features = false }
+# crypto_bench's, RustCrypto against the assembly crates the provider uses.
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa", "pkcs8", "precomputed-tables"] }
+sha2 = { version = "0.11.1", default-features = false }
+# P256-Cortex-M4 (assembly, MIT): fast P-256 ECDSA and ECDH.
+p256-cortex-m4 = { version = "0.1.0-alpha.6", default-features = false }
+rand-core-06 = { package = "rand_core", version = "0.6.4", default-features = false }
+# salty: X25519 with Bjoern Haase's Cortex-M4 field arithmetic (CC0;
+# salty is MIT OR Apache-2.0); it links a prebuilt archive of that assembly.
+salty = { version = "0.3.0", default-features = false }
+# p256's precomputed base-point table (~25 KB of RAM, built on first use)
+# needs a once-cell; on no_std that's critical-section.
+primeorder = { version = "0.14.0", default-features = false, features = ["critical-section"] }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+
+[lints]
+workspace = true

@@ -2,84 +2,69 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! CAN0 with pic32c-hal's `can` (feature `can`): PB16 (TX)
-//! and PB17 (RX) to the board's ATA6561 (U701) and J704 (1 CANL, 2 GND,
-//! 3 CANH; SW700 switches its split termination); the 80 MHz kernel clock
-//! from generator 2.
+//! CAN0 with pic32c-hal's `can` (feature `can`): PB16 (TX) and PB17 (RX) to
+//! the board's ATA6561 (U701) and J704 (1 CANL, 2 GND, 3 CANH; SW700 switches
+//! its split termination). From the 80 MHz kernel clock on [`GEN_CAN`], with
+//! embassy-time as the channel's clock. A program that binds the CAN0
+//! interrupt itself leaves the feature off.
 
-use can_hal::SamplePoint;
-use pic32c_hal::can::{BitTiming, Can, ClassicMessageRam, Config, Error, FdMessageRam, InterruptHandler, Mode, State};
+use pic32c_hal::can::{Can, ClassicMessageRam, Config, EmbassyClock, Error, FdMessageRam, InterruptHandler, MessageRam, Mode, State};
 use pic32c_hal::{Peri, bind_interrupts, peripherals};
 use static_cell::ConstStaticCell;
 
-use crate::{clocks, time};
+use crate::clocks::GEN_CAN;
 
 bind_interrupts!(struct Irqs {
     CAN0 => InterruptHandler<peripherals::CAN0>;
 });
 
-/// The cycle counter as the driver's clock, its instants CPU cycles.
-pub struct CycleClock;
-
-impl pic32c_hal::can::Clock for CycleClock {
-    type Instant = u64;
-
-    fn now() -> u64 {
-        time::cycles()
-    }
-
-    fn deadline(timeout: core::time::Duration) -> u64 {
-        time::deadline(timeout)
-    }
-
-    fn has_passed(deadline: &u64) -> bool {
-        time::cycles() >= *deadline
-    }
-}
-
 /// Events the channel queues.
 pub const EVENTS: usize = 64;
 /// The channel.
-pub type Channel = Can<CycleClock, EVENTS>;
+pub type Channel = Can<EmbassyClock, EVENTS>;
 
-static STATE: State<CycleClock, EVENTS> = State::new();
+static STATE: State<EmbassyClock, EVENTS> = State::new();
 /// For a classic channel.
 static RAM: ConstStaticCell<ClassicMessageRam> = ConstStaticCell::new(ClassicMessageRam::new());
 /// For an FD channel.
 static FD_RAM: ConstStaticCell<FdMessageRam> = ConstStaticCell::new(FdMessageRam::new());
 
-/// CAN0 at `bitrate`, sampled at 87.5 %, classic frames only (in
-/// [`ClassicMessageRam`]), in `mode`, started. Call once, after
-/// [`init`](crate::init) and [`time::init`].
+/// CAN0 at `bitrate`, sampled at 87.5 %, classic frames only, in `mode`,
+/// started. Call once, after [`init`](crate::init).
 ///
 /// # Errors
 ///
-/// The driver's, if the timing doesn't fit or the controller doesn't start.
+/// The driver's: if the CAN clock can't give the rate, the controller doesn't
+/// start, or CAN0 was opened before ([`Error::StateInUse`]).
 pub fn open(can: Peri<'static, peripherals::CAN0>, bitrate: u32, mode: Mode, tx: Peri<'static, peripherals::PB16>, rx: Peri<'static, peripherals::PB17>) -> Result<Channel, Error> {
-    let (_, config) = config(bitrate, mode)?;
-    start(Can::new(can, Irqs, tx, rx, RAM.take(), &STATE, config)?)
+    start(can, Config::classic(GEN_CAN, bitrate)?.with_mode(mode), tx, rx, &RAM)
 }
 
-/// CAN0 as [`open`] but taking FD frames too (in [`FdMessageRam`]), their
-/// data phase at `data_bitrate`, sampled at 80 %.
+/// CAN0 as [`open`] but taking FD frames too, their data phase at
+/// `data_bitrate`, sampled at 80 %.
 ///
 /// # Errors
 ///
 /// As [`open`].
 pub fn open_fd(can: Peri<'static, peripherals::CAN0>, bitrate: u32, data_bitrate: u32, mode: Mode, tx: Peri<'static, peripherals::PB16>, rx: Peri<'static, peripherals::PB17>) -> Result<Channel, Error> {
-    let (kernel_hz, config) = config(bitrate, mode)?;
-    let data = BitTiming::solve_data(kernel_hz, data_bitrate, SamplePoint::from_per_mille(800))?;
-    start(Can::new(can, Irqs, tx, rx, FD_RAM.take(), &STATE, config.with_data(data))?)
+    start(can, Config::fd(GEN_CAN, bitrate, data_bitrate)?.with_mode(mode), tx, rx, &FD_RAM)
 }
 
-/// The kernel clock's rate, and the nominal timing for it.
-fn config(bitrate: u32, mode: Mode) -> Result<(u32, Config), Error> {
-    let kernel_hz = pic32c_hal::clocks::generator_hz(clocks::GEN_CAN).ok_or(Error::NoClock)?;
-    let nominal = BitTiming::solve_nominal(kernel_hz, bitrate, SamplePoint::from_per_mille(875))?;
-    Ok((kernel_hz, Config::new(nominal).with_mode(mode).with_generator(clocks::GEN_CAN)))
+/// CAN0 with `config`, started: for what [`open`] and [`open_fd`] don't offer,
+/// such as recovering from bus-off by itself. It is an FD channel if `config`
+/// has a data phase. Build `config` for [`GEN_CAN`]: [`Config::classic`] and
+/// [`Config::fd`] take it.
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn open_with(can: Peri<'static, peripherals::CAN0>, config: Config, tx: Peri<'static, peripherals::PB16>, rx: Peri<'static, peripherals::PB17>) -> Result<Channel, Error> {
+    if config.data.is_some() { start(can, config, tx, rx, &FD_RAM) } else { start(can, config, tx, rx, &RAM) }
 }
 
-fn start(mut can: Channel) -> Result<Channel, Error> {
+fn start<R: MessageRam>(can: Peri<'static, peripherals::CAN0>, config: Config, tx: Peri<'static, peripherals::PB16>, rx: Peri<'static, peripherals::PB17>, ram: &'static ConstStaticCell<R>) -> Result<Channel, Error> {
+    let ram = ram.try_take().ok_or(Error::StateInUse)?;
+    let mut can = Can::new(can, Irqs, tx, rx, ram, &STATE, config)?;
     can.start()?;
     Ok(can)
 }

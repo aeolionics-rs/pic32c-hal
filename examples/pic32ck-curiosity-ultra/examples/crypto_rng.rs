@@ -9,7 +9,7 @@
 //! 1 KiB (median of 5), odd sizes, and the sanity statistics over 2 Mbit of
 //! output (`common/rng_stats.rs`); then the driver's counters, which must show
 //! no restart. Over the virtual COM port. Build with `--features
-//! <board>,crypto-rng`, without `tls` (whose code needs a heap).
+//! <board>,crypto-rng`.
 
 #![no_std]
 #![no_main]

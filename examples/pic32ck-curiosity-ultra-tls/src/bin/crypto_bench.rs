@@ -29,12 +29,12 @@ use sha2::Digest as _;
 
 pic32ck_curiosity_ultra::boot!();
 
-/// For `to_sec1_bytes` (and the board crate's `tls`, which links alloc).
+/// For `to_sec1_bytes` (and embassy-net-rustls, which links alloc).
 #[global_allocator]
 static HEAP: embedded_alloc::TlsfHeap = embedded_alloc::TlsfHeap::empty();
 const HEAP_SIZE: usize = 8 * 1024;
 
-static KEY: &[u8] = include_bytes!("../certs/key.der");
+static KEY: &[u8] = include_bytes!("../../certs/key.der");
 
 /// getrandom's custom backend: embassy-crypto's random number driver, which
 /// pic32c-hal's `embassy-crypto-rng` serves from the TRNG.
@@ -96,7 +96,7 @@ async fn main(_spawner: Spawner) {
     let p = pic32ck_curiosity_ultra::init();
     time::init(cortex_m::Peripherals::take().unwrap());
     let mut log = Uart::init(p.SERCOM5, p.PA24, p.PA25);
-    let _ = writeln!(log, "\npic32ck-curiosity-ultra crypto_bench (median of 5, ms; RNG {})", trng::CONSTRUCTION);
+    let _ = writeln!(log, "\npic32ck-curiosity-ultra-tls crypto_bench (median of 5, ms; RNG {})", trng::CONSTRUCTION);
     static mut HEAP_MEMORY: [core::mem::MaybeUninit<u8>; HEAP_SIZE] = [core::mem::MaybeUninit::uninit(); HEAP_SIZE];
     // SAFETY: once, before anything allocates; the memory is ours alone.
     unsafe { HEAP.init((&raw mut HEAP_MEMORY) as usize, HEAP_SIZE) };

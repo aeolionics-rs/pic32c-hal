@@ -5,12 +5,15 @@
 //! Board support for the PIC32CK SG01 and GC01 Curiosity Ultra boards:
 //! [`boot!`], the [`clocks`], a [`uart`] log over the debugger's virtual COM
 //! port, [`time`] from the cycle counter, and [`init`], which starts
-//! pic32c-hal with these clocks; with feature `can`, CAN0 on the board's
-//! transceiver (`can0`). Choose the board with feature `sg01` or `gc01`.
+//! pic32c-hal with these clocks; [`eth_pins!`], the Ethernet PHY's pins; with
+//! feature `can`, CAN0 on the board's transceiver (`can0`). Choose the board
+//! with feature `sg01` or `gc01`. Feature `memory-x`, on by default, gives the
+//! linker a `memory.x` with the whole chip in it: a program with its own turns
+//! it off.
 //!
 //! pic32c-hal's bench programs are this crate's examples; what several of
-//! them share (their CAN rates, mDNS, SNTP) is in `examples/common/`, not
-//! here.
+//! them share (their CAN rates, the network's addresses) is in
+//! `examples/common/`, not here.
 
 #![no_std]
 
@@ -32,6 +35,34 @@ pub mod uart;
 pub use pic32c_hal;
 pub use pic32c_hal::boot;
 pub use pic32c_hal::pac;
+
+/// The pins of the boards' Ethernet PHY (RMII), out of pic32c-hal's
+/// `Peripherals`: a `pic32c_hal::eth::Pins` for `Ethernet::new`, which also
+/// takes the PHY's reset, PD21. The program turns on pic32c-hal's feature
+/// `eth`.
+///
+/// ```ignore
+/// let p = pic32ck_curiosity_ultra::init();
+/// let pins = pic32ck_curiosity_ultra::eth_pins!(p);
+/// let ethernet = Ethernet::new(p.ETH, Irqs, pins, p.PD21, queue, mac, clocks::GEN_TIMER).await;
+/// ```
+#[macro_export]
+macro_rules! eth_pins {
+    ($p:expr) => {
+        $crate::pic32c_hal::eth::Pins {
+            ref_clk: $p.PC00,
+            mdc: $p.PC03,
+            mdio: $p.PC04,
+            crs_dv: $p.PC10,
+            rx_er: $p.PC09,
+            rxd0: $p.PC07,
+            rxd1: $p.PC06,
+            tx_en: $p.PC11,
+            txd0: $p.PC12,
+            txd1: $p.PC13,
+        }
+    };
+}
 
 /// Starts pic32c-hal with the boards' [`clocks`], the cache on and
 /// embassy-time on generator 4, and returns the peripherals. Call it first.
