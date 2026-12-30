@@ -184,36 +184,43 @@ bench = false
 
 [[example]]
 name = "can_loopback"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_ping"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_echo"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_events"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_auto_recover"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "soak"
+required-features = ["can"]
 test = false
 bench = false
 
 [[example]]
 name = "can_listen"
+required-features = ["can"]
 test = false
 bench = false
 
@@ -226,16 +233,23 @@ gc01 = ["pic32c-hal/pic32ck2051gc01144"]
 # driver (pic32c-hal's `embassy-crypto-rng`), which takes it out of
 # `Peripherals`, so build the `trng` example without it.
 crypto-rng = ["pic32c-hal/embassy-crypto-rng", "dep:embassy-crypto"]
-# eth_https and crypto_bench: the TLS stack below (`examples/common/tls.rs`,
-# rustls on embassy-net). It needs a global allocator, so it's off for the
-# other examples. Its randomness is embassy-crypto's (`crypto-rng`).
-tls = ["crypto-rng", "dep:embedded-alloc", "dep:getrandom", "dep:p256", "dep:p256-cortex-m4", "dep:pkcs8", "dep:primeorder", "dep:rand-core-06", "dep:rustls", "dep:rustls-rustcrypto", "dep:salty", "dep:sec1", "dep:sha2", "dep:x25519-dalek"]
+# The `can0` module: CAN0 on the board's transceiver, ready to use. It takes
+# the CAN0 interrupt.
+can = ["pic32c-hal/can-hal", "dep:can-hal", "dep:static_cell"]
+# eth_https and crypto_bench: the TLS stack below (embassy-net-rustls). It
+# needs a global allocator, so it's off for the other examples. Its randomness
+# is embassy-crypto's (`crypto-rng`).
+tls = ["crypto-rng", "dep:embassy-net-rustls", "dep:embedded-alloc", "dep:getrandom", "dep:p256", "dep:p256-cortex-m4", "dep:primeorder", "dep:rand-core-06", "dep:rustls", "dep:rustls-rustcrypto", "dep:salty", "dep:sha2", "dep:x25519-dalek"]
 
 [dependencies]
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
 critical-section = "1.2.0"
 pic32c-hal = { path = "../../pic32c-hal", features = ["rt", "time-driver", "unstable-pac"] }
+# The `can0` module's: our fork's `aeolionics` branch, as pic32c-hal's
+# `can-hal` feature takes it.
+can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs", branch = "aeolionics", package = "can-hal-rs", default-features = false, optional = true }
+static_cell = { version = "2.1.1", optional = true }
 # eth_https's and crypto_bench's TLS stack, behind `tls`: Cargo has no
 # optional dev-dependencies, and these need a global allocator (and
 # arm-none-eabi-gcc), so the other examples go without.
@@ -243,13 +257,15 @@ embedded-alloc = { version = "0.7.0", default-features = false, features = ["tls
 # The TRNG, as embassy-crypto's random number driver, for the examples'
 # getrandom backend.
 embassy-crypto = { version = "0.1.0", optional = true }
-# TLS (the eth_https spike): rustls's unbuffered API with RustCrypto. Its
+# TLS (the eth_https spike): the sockets and the crypto provider.
+embassy-net-rustls = { path = "../../embassy-net-rustls", features = ["cortex-m4", "picoserve"], optional = true }
+# rustls's unbuffered API with RustCrypto. Its
 # getrandom calls go to embassy-crypto's random number driver through the
 # custom backend (`.cargo/config.toml` sets `getrandom_backend="custom"`).
 getrandom = { version = "0.4.3", default-features = false, features = ["sys_rng"], optional = true }
 rustls = { version = "0.23.46", default-features = false, optional = true }
 rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc", "zeroize"], optional = true }
-# For `tls::provider`'s key exchanges (rustls-rustcrypto's own are private).
+# crypto_bench's, RustCrypto against the assembly crates the provider uses.
 p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa", "pkcs8", "precomputed-tables"], optional = true }
 sha2 = { version = "0.11.1", default-features = false, optional = true }
 # P256-Cortex-M4 (assembly, MIT): fast P-256 ECDSA and ECDH. Its C and
@@ -259,9 +275,6 @@ rand-core-06 = { package = "rand_core", version = "0.6.4", default-features = fa
 # salty: X25519 with Bjoern Haase's Cortex-M4 field arithmetic (CC0;
 # salty is MIT OR Apache-2.0); it links a prebuilt archive of that assembly.
 salty = { version = "0.3.0", default-features = false, optional = true }
-# Parsing the PKCS #8 / SEC1 private key without any curve arithmetic.
-pkcs8 = { version = "0.11.0", default-features = false, optional = true }
-sec1 = { version = "0.8.1", default-features = false, features = ["der"], optional = true }
 # p256's precomputed base-point table (~25 KB of RAM, built on first use)
 # needs a once-cell; on no_std that's critical-section.
 primeorder = { version = "0.14.0", default-features = false, features = ["critical-section"], optional = true }

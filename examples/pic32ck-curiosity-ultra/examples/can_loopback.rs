@@ -38,17 +38,14 @@ use core::fmt::Write;
 use core::time::Duration;
 
 use can_hal::{BusState, BusStatus, CanFdFrame, CanFrame, CanId, ConfirmedTransmit, Event, Filter, Filterable, Frame, Outcome, ReceiveEvents, SamplePoint, Statistics, TransmitId, TryTransmitError};
-use can0::Channel;
 use cortex_m_rt::entry;
 use panic_halt as _;
+use pic32ck_curiosity_ultra::can0::{self, Channel};
 use pic32ck_curiosity_ultra::pic32c_hal::can::{BitTiming, Config, EXTENDED_FILTERS, Error, Mode, STANDARD_FILTERS};
 use pic32ck_curiosity_ultra::pic32c_hal::gpio::{Level, Output};
 use pic32ck_curiosity_ultra::time;
 use pic32ck_curiosity_ultra::uart::Uart;
 use pic32ck_curiosity_ultra::{clocks, crumb};
-#[path = "common/can0.rs"]
-#[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can0;
 
 pic32ck_curiosity_ultra::boot!();
 

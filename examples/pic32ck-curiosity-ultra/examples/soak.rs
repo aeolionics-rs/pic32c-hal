@@ -44,9 +44,9 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-#[path = "common/can0.rs"]
+#[path = "common/can_bus.rs"]
 #[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can0;
+mod can_bus;
 #[path = "common/net.rs"]
 mod net;
 
@@ -69,6 +69,7 @@ use pic32c_hal::eth::{self, Ethernet, PacketQueue, Pins};
 use pic32c_hal::gpio::{Level, Output};
 use pic32c_hal::wdt::{self, Period, ResetCause, Watchdog};
 use pic32c_hal::{bind_interrupts, uid, usb, usbhs};
+use pic32ck_curiosity_ultra::can0;
 use pic32ck_curiosity_ultra::uart::Uart;
 use pic32ck_curiosity_ultra::{clocks, time};
 use picoserve::response::IntoResponse;
@@ -653,7 +654,7 @@ async fn main(spawner: Spawner) {
     }
 
     // CAN0 first: its pins and clock don't wait on anything.
-    match can0::open(p.CAN0, can0::CLASSIC_RATE, Mode::Normal, p.PB16, p.PB17) {
+    match can0::open(p.CAN0, can_bus::CLASSIC_RATE, Mode::Normal, p.PB16, p.PB17) {
         Ok(can) => {
             CAN_UP.store(true, Ordering::Relaxed);
             spawner.spawn(can_task(can).unwrap());

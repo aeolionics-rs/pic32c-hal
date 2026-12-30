@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The cost of each public-key step in `eth_https`'s handshake, with the
-//! crates and calls `tls::provider` and rustls-rustcrypto use: X25519 and
+//! crates and calls embassy-net-rustls's provider and rustls-rustcrypto use: X25519 and
 //! P-256 key generation and agreement, and a randomized ECDSA P-256
 //! signature (with `certs/key.der`), plus SHA-256 for scale. Each is the
 //! median of a few runs, in ms at 120 MHz, over the virtual COM port.

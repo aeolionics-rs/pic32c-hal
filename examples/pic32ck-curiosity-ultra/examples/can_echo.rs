@@ -21,9 +21,9 @@ use panic_halt as _;
 use pic32ck_curiosity_ultra::pic32c_hal::can::Mode;
 use pic32ck_curiosity_ultra::time;
 use pic32ck_curiosity_ultra::uart::Uart;
-#[path = "common/can0.rs"]
+#[path = "common/can_bus.rs"]
 #[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can0;
+mod can_bus;
 
 pic32ck_curiosity_ultra::boot!();
 
@@ -48,12 +48,12 @@ fn main() -> ! {
     time::init(cortex_m::Peripherals::take().unwrap());
     let mut log = Uart::init(peripherals.SERCOM5, peripherals.PA24, peripherals.PA25);
     let _ = writeln!(log, "\npic32ck-curiosity-ultra echo: CPU {} Hz", pic32ck_curiosity_ultra::pic32c_hal::clocks::generator_hz(0).unwrap_or(0));
-    if can0::FD {
-        let _ = writeln!(log, "FD, {} and {} bit/s", can0::FD_RATES.0, can0::FD_RATES.1);
+    if can_bus::FD {
+        let _ = writeln!(log, "FD, {} and {} bit/s", can_bus::FD_RATES.0, can_bus::FD_RATES.1);
     } else {
-        let _ = writeln!(log, "classic, {} bit/s", can0::CLASSIC_RATE);
+        let _ = writeln!(log, "classic, {} bit/s", can_bus::CLASSIC_RATE);
     }
-    let mut can = match can0::open_bus(peripherals.CAN0, Mode::Normal, peripherals.PB16, peripherals.PB17) {
+    let mut can = match can_bus::open_bus(peripherals.CAN0, Mode::Normal, peripherals.PB16, peripherals.PB17) {
         Ok(can) => can,
         Err(e) => {
             let _ = writeln!(log, "CAN0: {e:?}");

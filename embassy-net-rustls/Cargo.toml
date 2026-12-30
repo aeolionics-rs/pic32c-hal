@@ -1,0 +1,52 @@
+[package]
+name = "embassy-net-rustls"
+description = "TLS server connections over embassy-net's TCP sockets with rustls's unbuffered API, and optionally as picoserve sockets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords = ["embassy", "rustls", "tls", "no-std"]
+categories = ["embedded", "network-programming", "no-std"]
+publish = false
+
+[features]
+# picoserve's `Socket` for a `TlsSocket`, to serve HTTPS.
+picoserve = ["dep:picoserve"]
+# `cortex_m4::provider`: a crypto provider on Cortex-M4 assembly, which runs on
+# cores with its DSP instructions (the Cortex-M4 and M7, and the M33 with the
+# DSP extension). Its C and assembly build with arm-none-eabi-gcc, which must
+# be on the PATH.
+cortex-m4 = ["dep:getrandom", "dep:p256-cortex-m4", "dep:pkcs8", "dep:rand-core-06", "dep:rustls-rustcrypto", "dep:salty", "dep:sec1", "dep:sha2"]
+
+[dependencies]
+embassy-net = { version = "0.9.1", features = ["tcp"] }
+embedded-io-async = "0.7"
+rustls = { version = "0.23.46", default-features = false }
+picoserve = { version = "0.21.0", default-features = false, features = ["embassy"], optional = true }
+# The provider's randomness; on bare metal the firmware defines its backend.
+getrandom = { version = "0.4.3", default-features = false, optional = true }
+rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc", "zeroize"], optional = true }
+# P256-Cortex-M4 (assembly, MIT): fast P-256 ECDSA and ECDH.
+p256-cortex-m4 = { version = "0.1.0-alpha.6", default-features = false, optional = true }
+rand-core-06 = { package = "rand_core", version = "0.6.4", default-features = false, optional = true }
+# salty: X25519 with Bjoern Haase's Cortex-M4 field arithmetic (CC0;
+# salty is MIT OR Apache-2.0); it links a prebuilt archive of that assembly.
+salty = { version = "0.3.0", default-features = false, optional = true }
+sha2 = { version = "0.11.1", default-features = false, optional = true }
+# Parsing the PKCS #8 / SEC1 private key without any curve arithmetic.
+pkcs8 = { version = "0.11.0", default-features = false, optional = true }
+sec1 = { version = "0.8.1", default-features = false, features = ["der"], optional = true }
+
+# tests/loopback.rs: a client and a server on two stacks, cabled together.
+[dev-dependencies]
+critical-section = { version = "1.2.0", features = ["std"] }
+embassy-futures = "0.1.2"
+embassy-net = { version = "0.9.1", features = ["ipv4", "medium-ethernet", "tcp", "tcp-listener"] }
+embassy-net-driver-channel = "0.5.0"
+embassy-time = { version = "0.5.1", features = ["std", "generic-queue-16"] }
+picoserve = { version = "0.21.0", default-features = false, features = ["embassy"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std"] }
+rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc", "zeroize"] }
+
+[lints]
+workspace = true

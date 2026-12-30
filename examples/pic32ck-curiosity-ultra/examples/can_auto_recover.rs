@@ -33,9 +33,9 @@ use core::fmt::Write;
 use core::time::Duration;
 
 use can_hal::{BusState, CanFrame, CanId, ConfirmedTransmit, Event, Failure, Frame, Outcome, ReceiveEvents, SamplePoint, TransmitId};
-use can0::CycleClock;
 use cortex_m_rt::entry;
 use panic_halt as _;
+use pic32ck_curiosity_ultra::can0::CycleClock;
 use pic32ck_curiosity_ultra::pic32c_hal::can::{BitTiming, Can, ClassicMessageRam, Config, InterruptHandler, State};
 use pic32ck_curiosity_ultra::pic32c_hal::gpio::{AnyPin, Level, Output};
 use pic32ck_curiosity_ultra::pic32c_hal::{bind_interrupts, peripherals};
@@ -43,9 +43,6 @@ use pic32ck_curiosity_ultra::time;
 use pic32ck_curiosity_ultra::uart::Uart;
 use pic32ck_curiosity_ultra::{clocks, crumb};
 use static_cell::ConstStaticCell;
-#[path = "common/can0.rs"]
-#[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can0;
 
 pic32ck_curiosity_ultra::boot!();
 
