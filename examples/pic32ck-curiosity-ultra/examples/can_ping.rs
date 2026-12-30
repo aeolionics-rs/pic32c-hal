@@ -5,13 +5,14 @@
 //! CAN0 on a real bus at 250 kbit/s (FD at 500 kbit/s and 2 Mbit/s when
 //! built with `CAN_FD=1`; `can_echo` must be built the same way; CAN1 with
 //! `CAN_PORT=1`), against a node
-//! running `can_echo` (which sends each frame back with its identifier's top bit
+//! running `can_echo`, or `tools/host/can_echo.py` on a Linux host (which sends each frame back with its identifier's top bit
 //! set).
 //!
 //! In each of ten rounds:
 //! - every kind of classic frame (standard and extended IDs, data and
 //!   remote, every DLC from 0 to 15) goes out one at a time, and each must be
-//!   reported sent and its echo come back with the same data and DLC;
+//!   reported sent and its echo come back with the same data and DLC (or DLC 8
+//!   for 9 to 15, from a Linux host);
 //! - FD built, every kind of FD frame too (every length, with and without
 //!   bit-rate switching);
 //! - eight frames (64-byte FD ones, FD built) go out at once, and all eight must be reported sent, in
@@ -122,6 +123,15 @@ fn next(can: &mut Channel) -> Option<Event<Frame, embassy_time::Instant>> {
     can.receive_event_timeout(TIMEOUT).ok().flatten()
 }
 
+/// A classic `echo` whose DLC is 9 to 15 as a Linux peer sends it, which sees
+/// those DLCs as 8.
+fn capped_dlc(echo: &Frame) -> Option<Frame> {
+    match echo {
+        Frame::Can(can) if can.dlc() > 8 => if can.is_remote_frame() { CanFrame::new_remote(can.id(), 8) } else { CanFrame::new(can.id(), can.data()) }.map(Frame::Can),
+        _ => None,
+    }
+}
+
 /// Sends `frame`: it must be reported sent and its echo come back.
 fn ping(can: &mut Channel, log: &mut Uart, frame: &Frame) -> u32 {
     let tx = match ConfirmedTransmit::<Frame>::try_transmit(can, frame) {
@@ -132,10 +142,11 @@ fn ping(can: &mut Channel, log: &mut Uart, frame: &Frame) -> u32 {
         }
     };
     let expected = echo_of(frame);
+    let capped = capped_dlc(&expected);
     let (mut echoed, mut sent) = (false, false);
     while !(echoed && sent) {
         match next(can) {
-            Some(Event::Received(r)) if *r.frame() == expected => echoed = true,
+            Some(Event::Received(r)) if *r.frame() == expected || capped.as_ref() == Some(r.frame()) => echoed = true,
             Some(Event::Transmitted { id, outcome: Outcome::Sent(_) }) if id == tx => sent = true,
             other => {
                 let _ = writeln!(log, "{frame:?}: sent {sent}, echoed {echoed}, then {other:?}");
