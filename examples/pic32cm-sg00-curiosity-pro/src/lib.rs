@@ -13,18 +13,26 @@
 //! - LED0 PA20 and LED1 PA18, lit low; SW0 PB07 and SW1 PB11, low when
 //!   pressed.
 //! - CAN0 (PA10 RX, PA11 TX) and CAN1 (PD12 RX, PD13 TX) through ATA6561
-//!   transceivers, function H, I/O set 3.
+//!   transceivers, function H, I/O set 3: with feature `can`, ready to open
+//!   (`can0` and `can1`).
 //!
 //! Flash with pyOCD and Microchip's PIC32CM-SG00_DFP pack, which runs the
 //! boot ROM's handshake; the board's on-board debugger must be in CMSIS-DAP
 //! mode.
 //!
-//! pic32c-hal is built with `flash-ecc-hard-fault`, so flash reads return an
-//! uncorrectable ECC error as `Error::Ecc` and pic32c-hal owns `HardFault`;
-//! every other fault goes to this crate's `pic32c_hal_hard_fault`, which
-//! reports where it happened on the virtual COM port and stops.
+//! With feature `hard-fault`, pic32c-hal is built with
+//! `flash-ecc-hard-fault`, so flash reads return an uncorrectable ECC error as
+//! `Error::Ecc` and pic32c-hal owns `HardFault`; every other fault goes to this
+//! crate's `pic32c_hal_hard_fault`, which reports where it happened on the
+//! virtual COM port and stops. Without it, `HardFault` is the program's, or
+//! cortex-m-rt's endless loop.
 
 #![no_std]
+
+#[cfg(feature = "can")]
+mod can;
+#[cfg(feature = "can")]
+pub use can::{can0, can1};
 
 pub use pic32c_hal;
 pub use pic32c_hal::boot;
@@ -37,6 +45,7 @@ use pic32c_hal::{Peri, peripherals};
 /// Every `HardFault` but the flash driver's own (pic32c-hal's
 /// `flash-ecc-hard-fault`): reports the stacked PC, LR and xPSR on the
 /// virtual COM port (taking SERCOM4 over from any [`Log`]) and stops.
+#[cfg(feature = "hard-fault")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pic32c_hal_hard_fault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
     use core::fmt::Write;

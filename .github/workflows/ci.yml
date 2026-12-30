@@ -182,6 +182,7 @@ jobs:
           EMBASSY_REV: ${{ inputs.embassy-rev }}
         run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
       - run: cargo clippy --release -p pic32cm-sg00-curiosity-pro --target thumbv8m.base-none-eabi --examples -- -D warnings
+      - run: cargo clippy --release -p pic32cm-sg00-curiosity-pro --target thumbv8m.base-none-eabi --features can,hard-fault --examples -- -D warnings
 
   checks:
     runs-on: ubuntu-latest

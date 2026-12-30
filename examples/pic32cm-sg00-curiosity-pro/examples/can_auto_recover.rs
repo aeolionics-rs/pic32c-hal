@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! pic32c-hal's `can` recovering from bus-off on the SG00's CAN1 (J503, PD13
-//! TX, PD12 RX, through the board's second ATA6561, U501). After `Can::new`,
-//! PD13 is taken back from the controller as a GPIO driven high, so the
+//! TX, PD12 RX, through the board's second ATA6561, U501). The channel is
+//! opened in bus monitoring mode, which drives nothing, and before it goes to
+//! normal mode PD13 is taken back from the controller as a GPIO driven high, so the
 //! transceiver's TXD stays recessive while the controller reads the bus
 //! through RX: every bit it sends reads recessive, each frame drives it
 //! bus-off with bit errors, and the idle bus's recessive is what recovery
@@ -31,67 +32,21 @@
 #![no_main]
 
 use core::fmt::Write;
-use core::time::Duration;
 
-use can_hal::{BusState, CanFrame, CanId, ConfirmedTransmit, Event, Failure, Frame, Outcome, ReceiveEvents, SamplePoint, TransmitId};
+use can_hal::{BusState, CanFrame, CanId, ConfirmedTransmit, Event, Failure, Frame, Outcome, ReceiveEvents, TransmitId};
 use cortex_m_rt::entry;
 use embassy_time::Instant;
 use panic_halt as _;
-use pic32c_hal::can::{BitTiming, Can, ClassicMessageRam, Config, InterruptHandler, Mode, State};
+use pic32c_hal::can::{Config, Mode};
 use pic32c_hal::gpio::{AnyPin, Level, Output};
-use pic32c_hal::uart::{self, Uart};
-use pic32c_hal::{bind_interrupts, peripherals};
-use pic32cm_sg00_curiosity_pro::GEN_CAN;
-use static_cell::ConstStaticCell;
+use pic32cm_sg00_curiosity_pro::can1::{self, Channel};
+use pic32cm_sg00_curiosity_pro::{GEN_CAN, Log};
 
 pic32cm_sg00_curiosity_pro::boot!();
 
-bind_interrupts!(struct Irqs {
-    CAN1_INT0 => InterruptHandler<peripherals::CAN1>;
-});
-
-/// embassy-time as the driver's clock.
-struct TimeClock;
-
-impl pic32c_hal::can::Clock for TimeClock {
-    type Instant = Instant;
-
-    fn now() -> Instant {
-        Instant::now()
-    }
-
-    fn deadline(timeout: Duration) -> Instant {
-        Instant::now() + embassy_time::Duration::from_micros(u64::try_from(timeout.as_micros()).unwrap_or(u64::MAX))
-    }
-
-    fn has_passed(deadline: &Instant) -> bool {
-        Instant::now() >= *deadline
-    }
-}
-
 const BITRATE: u32 = 250_000;
-const EVENTS: usize = 64;
 /// How many times phase 2 goes bus-off.
 const CYCLES: u32 = 20;
-type Channel = Can<TimeClock, EVENTS>;
-
-static STATE: State<TimeClock, EVENTS> = State::new();
-static RAM: ConstStaticCell<ClassicMessageRam> = ConstStaticCell::new(ClassicMessageRam::new());
-
-struct Log<'d>(Uart<'d, pic32c_hal::mode::Blocking>);
-
-impl Write for Log<'_> {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        for line in s.split_inclusive('\n') {
-            self.0.blocking_write(line.trim_end_matches('\n').as_bytes());
-            if line.ends_with('\n') {
-                self.0.blocking_write(b"\r\n");
-            }
-        }
-        Ok(())
-    }
-}
-
 /// What was seen of one frame's bus-off.
 #[derive(Default, Debug)]
 struct Seen {
@@ -173,23 +128,20 @@ fn restart(can: &mut Channel, log: &mut Log, config: Config, start: bool) -> boo
 fn main() -> ! {
     let p = pic32cm_sg00_curiosity_pro::init();
     let led = Output::new(p.PA20, Level::High);
-    let mut log = Log(Uart::new_blocking(p.SERCOM4, p.PD19, p.PD20, uart::Config::default()).unwrap());
-    let kernel_hz = pic32c_hal::clocks::generator_hz(GEN_CAN).unwrap_or(0);
+    let mut log = Log::init(p.SERCOM4, p.PD19, p.PD20);
     let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro can_auto_recover: CAN1 at {BITRATE} bit/s, TXD held high");
-    let nominal = BitTiming::solve_nominal(kernel_hz, BITRATE, SamplePoint::from_per_mille(875)).unwrap();
-    let config = Config::new(nominal).with_mode(Mode::Normal).with_generator(GEN_CAN);
-    let mut can = match Can::new(p.CAN1, Irqs, p.PD13, p.PD12, RAM.take(), &STATE, config) {
+    let config = Config::classic(GEN_CAN, BITRATE).unwrap();
+    let mut can = match can1::open_with(p.CAN1, config.with_mode(Mode::Silent), p.PD13, p.PD12) {
         Ok(can) => can,
         Err(e) => {
-            let _ = writeln!(log, "Can::new: {e:?}");
+            let _ = writeln!(log, "CAN1: {e:?}");
             halt(&mut log, 1, led);
         }
     };
-    // SAFETY: PD13 went to `Can::new`, which only set its function; nothing
+    // SAFETY: PD13 went to `open_with`, which only set its function; nothing
     // else uses it from here, and the driver doesn't touch it again.
     let _tx_held = Output::new(unsafe { AnyPin::steal(3, 13) }, Level::High);
-    if let Err(e) = can.start() {
-        let _ = writeln!(log, "start: {e:?}");
+    if !restart(&mut can, &mut log, config, true) {
         halt(&mut log, 1, led);
     }
     let start = Instant::now();
@@ -266,7 +218,7 @@ fn main() -> ! {
 
 /// Blinks LED0 for ever: slowly if `failures` is 0, fast otherwise.
 fn halt(log: &mut Log, failures: u32, mut led: Output<'static>) -> ! {
-    log.0.blocking_flush();
+    log.flush();
     let period = if failures == 0 { 500 } else { 100 };
     loop {
         led.toggle();

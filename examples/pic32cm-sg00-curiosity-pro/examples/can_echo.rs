@@ -24,7 +24,6 @@
 
 use core::fmt::Write;
 
-use can::Channel;
 use can_hal::{AsyncReceiveEvents, BusStatus, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome, Statistics, TryTransmitError};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
@@ -32,13 +31,12 @@ use embassy_time::{Duration, Instant, Timer};
 use panic_halt as _;
 use pic32c_hal::can::Mode;
 use pic32cm_sg00_curiosity_pro::Log;
-
-#[path = "common/can.rs"]
-#[allow(dead_code, reason = "shared by several examples; each uses some of it")]
-mod can;
+use pic32cm_sg00_curiosity_pro::can0::{self, Channel};
 
 pic32cm_sg00_curiosity_pro::boot!();
 
+/// The bus's bit rate.
+const BITRATE: u32 = 250_000;
 /// How often the counters go out.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 /// Echoes waiting for room in the controller.
@@ -113,8 +111,8 @@ fn echo_of(frame: &Frame) -> Option<Frame> {
 async fn main(_spawner: Spawner) {
     let peripherals = pic32cm_sg00_curiosity_pro::init();
     let mut log = Log::init(peripherals.SERCOM4, peripherals.PD19, peripherals.PD20);
-    let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro can_echo: CAN0 at {} bit/s, echoing standard frames with bit 10 clear", can::CLASSIC_RATE);
-    let mut can = match can::open(peripherals.CAN0, can::CLASSIC_RATE, Mode::Normal, peripherals.PA11, peripherals.PA10) {
+    let _ = writeln!(log, "\npic32cm-sg00-curiosity-pro can_echo: CAN0 at {BITRATE} bit/s, echoing standard frames with bit 10 clear");
+    let mut can = match can0::open(peripherals.CAN0, BITRATE, Mode::Normal, peripherals.PA11, peripherals.PA10) {
         Ok(can) => can,
         Err(e) => {
             let _ = writeln!(log, "CAN0: {e:?}");
