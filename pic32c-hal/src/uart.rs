@@ -1202,6 +1202,42 @@ impl<M> embedded_io::Write for UartTx<'_, M> {
     }
 }
 
+/// A blocking [`Uart`] as a text log, for `write!`: each `\n` goes out as
+/// `\r\n`.
+pub struct Log<'d>(Uart<'d, Blocking>);
+
+impl<'d> Log<'d> {
+    /// A log on `uart`.
+    #[must_use]
+    pub const fn new(uart: Uart<'d, Blocking>) -> Self {
+        Self(uart)
+    }
+
+    /// Waits until everything written has gone out.
+    pub fn flush(&mut self) {
+        self.0.blocking_flush();
+    }
+}
+
+impl core::fmt::Write for Log<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        with_crlf(s, |bytes| self.0.blocking_write(bytes));
+        Ok(())
+    }
+}
+
+/// Hands `s` to `write` in pieces, each `\n` as `\r\n`.
+fn with_crlf(s: &str, mut write: impl FnMut(&[u8])) {
+    for line in s.split_inclusive('\n') {
+        if let Some(text) = line.strip_suffix('\n') {
+            write(text.as_bytes());
+            write(b"\r\n");
+        } else {
+            write(line.as_bytes());
+        }
+    }
+}
+
 impl<M> embedded_io::Write for Uart<'_, M> {
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
         embedded_io::Write::write(&mut self.tx, bytes)
@@ -1280,6 +1316,15 @@ impl embedded_io_async::Read for Uart<'_, Async> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_ends_its_lines_with_crlf() {
+        for (text, sent) in [("", ""), ("one", "one"), ("one\n", "one\r\n"), ("\n\ntwo\nthree", "\r\n\r\ntwo\r\nthree")] {
+            let mut out = Vec::new();
+            with_crlf(text, |bytes| out.extend_from_slice(bytes));
+            assert_eq!(out, sent.as_bytes(), "{text:?}");
+        }
+    }
 
     #[test]
     fn baud_values() {

@@ -36,7 +36,7 @@ jobs:
         env:
           EMBASSY_REV: ${{ inputs.embassy-rev }}
         run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
-      - run: cargo clippy -p pic32c-hal --features pic32ck2051sg01144,can-hal,time-driver,usb,usbhs --all-targets -- -D warnings
+      - run: cargo clippy -p pic32c-hal --features pic32ck2051sg01144,can-hal,embassy-time,time-driver,usb,usbhs --all-targets -- -D warnings
       # With `eth` too, for its doc tests (the pins the compiler takes and
       # refuses).
       - run: cargo test -p pic32c-hal --features pic32ck2051sg01144,can-hal,eth,time-driver,usb,usbhs
@@ -72,16 +72,16 @@ jobs:
         include:
           - chip: pic32ck2051sg01144
             target: thumbv8m.main-none-eabihf
-            features: can-hal,eth,exti,time-driver,usb,usbhs
+            features: can-hal,embassy-time,eth,exti,time-driver,usb,usbhs
           - chip: pic32ck2051gc01144
             target: thumbv8m.main-none-eabihf
-            features: can-hal,eth,exti,time-driver,usb,usbhs
+            features: can-hal,embassy-time,eth,exti,time-driver,usb,usbhs
           - chip: pic32cm6408pl10048
             target: thumbv6m-none-eabi
             features: exti,time-driver
           - chip: pic32cm5112sg00100
             target: thumbv8m.base-none-eabi
-            features: can-hal,exti,flash-ecc-hard-fault,time-driver,usb
+            features: can-hal,embassy-time,exti,flash-ecc-hard-fault,time-driver,usb
           - chip: pic32cm3204gv00064
             target: thumbv6m-none-eabi
             features: time-driver

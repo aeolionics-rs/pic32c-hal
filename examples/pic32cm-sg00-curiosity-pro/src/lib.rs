@@ -27,10 +27,10 @@
 #![no_std]
 
 pub use pic32c_hal;
+pub use pic32c_hal::boot;
 pub use pic32c_hal::pac;
 
 use pic32c_hal::clocks::{self, Xosc};
-use pic32c_hal::mode::Blocking;
 use pic32c_hal::uart::{self, Uart};
 use pic32c_hal::{Peri, peripherals};
 
@@ -83,66 +83,9 @@ pub fn init() -> pic32c_hal::Peripherals {
     peripherals
 }
 
-/// The two words the boot ROM starts from, and the SRAM initialisation.
-/// Invoke it once, at the top level of each program.
-///
-/// - The boot ROM starts the first mutable executable at the start of boot
-///   flash (0x08000000; DS60001921 16.5.1.6), loading the stack pointer and PC
-///   from its first two words; the program and its vector table are in
-///   program flash, so boot flash holds just the stack top and cortex-m-rt's
-///   `Reset` (`.bfm` in `memory.x`), and `Reset` (`set-vtor`) points VTOR at
-///   the vector table.
-/// - SRAM has ECC, and its content starts random: a word must be written
-///   whole before it is read, or written in part (DS60001921 17.4.2). The
-///   `__pre_init` that cortex-m-rt calls before it sets up `.data` and `.bss`
-///   writes zero to every word from the start of SRAM up to the stack
-///   pointer. In assembly: no Rust may touch RAM yet.
-///
-/// The same as the PIC32CK board crate's.
-#[macro_export]
-macro_rules! boot {
-    () => {
-        mod boot {
-            unsafe extern "C" {
-                /// cortex-m-rt: the top of the stack, and the reset handler.
-                static _stack_start: u32;
-                fn Reset() -> !;
-            }
-
-            #[repr(C)]
-            pub struct BootVector([*const (); 2]);
-
-            // SAFETY: two addresses, read only by the boot ROM.
-            unsafe impl Sync for BootVector {}
-
-            #[unsafe(link_section = ".bfm")]
-            #[used]
-            pub static BOOT: BootVector = BootVector([&raw const _stack_start as *const (), Reset as *const ()]);
-
-            core::arch::global_asm!(
-                ".section .text.__pre_init, \"ax\"",
-                ".global __pre_init",
-                ".type __pre_init, %function",
-                ".thumb_func",
-                "__pre_init:",
-                "    ldr r0, =0x20000000",
-                "    mov r1, sp",
-                "    movs r2, #0",
-                "1:  cmp r0, r1",
-                "    bhs 2f",
-                "    str r2, [r0]",
-                "    adds r0, #4",
-                "    b 1b",
-                "2:  bx lr",
-                ".ltorg",
-            );
-        }
-    };
-}
-
 /// The virtual COM port as a blocking log (115,200 baud), `\n` sent as
 /// `\r\n`.
-pub struct Log(Uart<'static, Blocking>);
+pub struct Log(uart::Log<'static>);
 
 impl Log {
     /// The log on SERCOM4, TX PD19 and RX PD20.
@@ -153,24 +96,18 @@ impl Log {
     /// 115,200 baud.
     #[must_use]
     pub fn init(sercom: Peri<'static, peripherals::SERCOM4>, tx: Peri<'static, peripherals::PD19>, rx: Peri<'static, peripherals::PD20>) -> Self {
-        Self(Uart::new_blocking(sercom, tx, rx, uart::Config::default()).expect("115,200 baud from 48 MHz"))
+        Self(uart::Log::new(Uart::new_blocking(sercom, tx, rx, uart::Config::default()).expect("115,200 baud from 48 MHz")))
     }
 
     /// Waits until everything written has gone out.
     pub fn flush(&mut self) {
-        self.0.blocking_flush();
+        self.0.flush();
     }
 }
 
 impl core::fmt::Write for Log {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        for line in s.split_inclusive('\n') {
-            self.0.blocking_write(line.trim_end_matches('\n').as_bytes());
-            if line.ends_with('\n') {
-                self.0.blocking_write(b"\r\n");
-            }
-        }
-        Ok(())
+        self.0.write_str(s)
     }
 }
 
