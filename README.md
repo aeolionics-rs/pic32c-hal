@@ -564,8 +564,8 @@ The plan is to publish to crates.io once these have stabilized.
   (in its `examples/`). The library is the board support alone (boot, `init` with the boards'
   clocks and the cache on (`config` and `init_with` to change them), a UART log on the debugger's virtual COM port, cycle-counter
   time, the Ethernet PHY's pins (`eth_pins!`)), on pic32c-hal, cortex-m, cortex-m-rt and critical-section only,
-  and with feature `can` CAN0 on the board's transceiver (`can0`), ready to
-  open as a classic or FD channel, on static_cell too. Its `memory.x` has the
+  and with feature `can` CAN0 on J704 and CAN1 on J705 (`can0` and `can1`),
+  ready to open as classic or FD channels, on static_cell too. Its `memory.x` has the
   whole chip in it; a program with its own takes the crate with
   `default-features = false` (feature `memory-x`).
   What several examples share (their CAN rates, the network's addresses) is in
@@ -592,7 +592,7 @@ The plan is to publish to crates.io once these have stabilized.
 loopback, classic and FD, filters; `LOOPBACK_CLASSIC=1` for a classic
 channel), and `can_ping` against `can_echo` on another node (250 kbit/s, or FD
 at 500 kbit/s and `CAN_FD_DATA`, 2 Mbit/s by default, when both are built
-with `CAN_FD=1`). They report over the PKoB4's virtual COM port. `soak`
+with `CAN_FD=1`; `CAN_PORT=1` puts either, and `can_listen`, on CAN1). They report over the PKoB4's virtual COM port. `soak`
 runs USB full and high speed, Ethernet and CAN0 at once, each an echo as in
 those programs, for as long as `tools/host/soak.py` (and a CAN node sending
 test frames) keeps them busy, with a line of counters every 10 s.

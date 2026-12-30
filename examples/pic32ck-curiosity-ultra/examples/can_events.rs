@@ -28,26 +28,16 @@ use core::time::Duration;
 use can_hal::{BusErrorKind, BusState, CanFrame, CanId, ConfirmedTransmit, Event, Frame, Outcome, ReceiveEvents, Statistics, TransmitId};
 use cortex_m_rt::entry;
 use panic_halt as _;
-use pic32ck_curiosity_ultra::pic32c_hal::can::{Can, ClassicMessageRam, Config, EmbassyClock, InterruptHandler, Mode, State};
+use pic32ck_curiosity_ultra::can1::{self, Channel};
+use pic32ck_curiosity_ultra::pic32c_hal::can::Config;
 use pic32ck_curiosity_ultra::pic32c_hal::gpio::{Level, Output};
-use pic32ck_curiosity_ultra::pic32c_hal::{bind_interrupts, peripherals};
 use pic32ck_curiosity_ultra::time;
 use pic32ck_curiosity_ultra::uart::Uart;
 use pic32ck_curiosity_ultra::{clocks, crumb};
-use static_cell::ConstStaticCell;
 
 pic32ck_curiosity_ultra::boot!();
 
-bind_interrupts!(struct Irqs {
-    CAN1 => InterruptHandler<peripherals::CAN1>;
-});
-
 const BITRATE: u32 = 250_000;
-const EVENTS: usize = 64;
-type Channel = Can<EmbassyClock, EVENTS>;
-
-static STATE: State<EmbassyClock, EVENTS> = State::new();
-static RAM: ConstStaticCell<ClassicMessageRam> = ConstStaticCell::new(ClassicMessageRam::new());
 
 /// What a phase saw.
 #[derive(Default, Debug)]
@@ -128,11 +118,11 @@ fn main() -> ! {
     time::init(cortex_m::Peripherals::take().unwrap());
     let mut log = Uart::init(peripherals.SERCOM5, peripherals.PA24, peripherals.PA25);
     let _ = writeln!(log, "\npic32ck-curiosity-ultra can_events: CAN1 at {BITRATE} bit/s, nobody acknowledging");
-    let config = Config::classic(clocks::GEN_CAN, BITRATE).unwrap().with_mode(Mode::Normal);
-    let mut can = match Can::new(peripherals.CAN1, Irqs, peripherals.PB23, peripherals.PB24, RAM.take(), &STATE, config).and_then(|mut can| can.start().map(|()| can)) {
+    let config = Config::classic(clocks::GEN_CAN, BITRATE).unwrap();
+    let mut can = match can1::open_with(peripherals.CAN1, config, peripherals.PB23, peripherals.PB24) {
         Ok(can) => can,
         Err(e) => {
-            let _ = writeln!(log, "Can::new: {e:?}");
+            let _ = writeln!(log, "CAN1: {e:?}");
             halt(&mut log, 1, led);
         }
     };

@@ -222,8 +222,8 @@ gc01 = ["pic32c-hal/pic32ck2051gc01144"]
 # `default-features = false` and brings its own.
 memory-x = []
 default = ["memory-x"]
-# The `can0` module: CAN0 on the board's transceiver, ready to open. It takes
-# the CAN0 interrupt.
+# The `can0` and `can1` modules: CAN0 on J704 and CAN1 on J705, ready to open.
+# They take both controllers' interrupts.
 can = ["pic32c-hal/can-hal", "pic32c-hal/embassy-time", "dep:static_cell"]
 # crypto_rng: the TRNG as embassy-crypto's random number driver (pic32c-hal's
 # `embassy-crypto-rng`), which takes it out of `Peripherals`, so build the
@@ -235,7 +235,7 @@ cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
 critical-section = "1.2.0"
 pic32c-hal = { path = "../../pic32c-hal", features = ["rt", "time-driver", "unstable-pac"] }
-# The `can0` module's.
+# The CAN modules'.
 static_cell = { version = "2.1.1", optional = true }
 # crypto_rng's: Cargo has no optional dev-dependencies.
 embassy-crypto = { version = "0.1.0", optional = true }

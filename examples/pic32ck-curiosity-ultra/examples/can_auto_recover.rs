@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! pic32c-hal's `can` recovering from bus-off on CAN1 (PB23 TX, PB24 RX,
-//! through the board's second ATA6561, U702, to J705). After `Can::new`,
-//! PB23 is taken back from the controller as a GPIO driven high, so the
+//! through the board's second ATA6561, U702, to J705). The channel is opened
+//! in bus monitoring mode, which drives nothing, and before it goes to normal
+//! mode PB23 is taken back from the controller as a GPIO driven high, so the
 //! transceiver's TXD stays recessive while the controller reads the bus
 //! through RX: every bit it sends reads recessive, each frame drives it
 //! bus-off with bit errors, and the idle bus's recessive is what recovery
@@ -35,28 +36,18 @@ use core::time::Duration;
 use can_hal::{BusState, CanFrame, CanId, ConfirmedTransmit, Event, Failure, Frame, Outcome, ReceiveEvents, TransmitId};
 use cortex_m_rt::entry;
 use panic_halt as _;
-use pic32ck_curiosity_ultra::pic32c_hal::can::{Can, ClassicMessageRam, Config, EmbassyClock, InterruptHandler, State};
+use pic32ck_curiosity_ultra::can1::{self, Channel};
+use pic32ck_curiosity_ultra::pic32c_hal::can::{Config, Mode};
 use pic32ck_curiosity_ultra::pic32c_hal::gpio::{AnyPin, Level, Output};
-use pic32ck_curiosity_ultra::pic32c_hal::{bind_interrupts, peripherals};
 use pic32ck_curiosity_ultra::time;
 use pic32ck_curiosity_ultra::uart::Uart;
 use pic32ck_curiosity_ultra::{clocks, crumb};
-use static_cell::ConstStaticCell;
 
 pic32ck_curiosity_ultra::boot!();
 
-bind_interrupts!(struct Irqs {
-    CAN1 => InterruptHandler<peripherals::CAN1>;
-});
-
 const BITRATE: u32 = 250_000;
-const EVENTS: usize = 64;
 /// How many times phase 2 goes bus-off.
 const CYCLES: u32 = 20;
-type Channel = Can<EmbassyClock, EVENTS>;
-
-static STATE: State<EmbassyClock, EVENTS> = State::new();
-static RAM: ConstStaticCell<ClassicMessageRam> = ConstStaticCell::new(ClassicMessageRam::new());
 
 /// What was seen of one frame's bus-off.
 #[derive(Default, Debug)]
@@ -144,18 +135,17 @@ fn main() -> ! {
     let mut log = Uart::init(peripherals.SERCOM5, peripherals.PA24, peripherals.PA25);
     let _ = writeln!(log, "\npic32ck-curiosity-ultra can_auto_recover: CAN1 at {BITRATE} bit/s, TXD held high");
     let config = Config::classic(clocks::GEN_CAN, BITRATE).unwrap();
-    let mut can = match Can::new(peripherals.CAN1, Irqs, peripherals.PB23, peripherals.PB24, RAM.take(), &STATE, config) {
+    let mut can = match can1::open_with(peripherals.CAN1, config.with_mode(Mode::Silent), peripherals.PB23, peripherals.PB24) {
         Ok(can) => can,
         Err(e) => {
-            let _ = writeln!(log, "Can::new: {e:?}");
+            let _ = writeln!(log, "CAN1: {e:?}");
             halt(&mut log, 1, led);
         }
     };
-    // SAFETY: PB23 went to `Can::new`, which only set its function; nothing
+    // SAFETY: PB23 went to `open_with`, which only set its function; nothing
     // else uses it from here, and the driver doesn't touch it again.
     let _tx_held = Output::new(unsafe { AnyPin::steal(1, 23) }, Level::High);
-    if let Err(e) = can.start() {
-        let _ = writeln!(log, "start: {e:?}");
+    if !restart(&mut can, &mut log, config, true) {
         halt(&mut log, 1, led);
     }
     let start = time::micros();

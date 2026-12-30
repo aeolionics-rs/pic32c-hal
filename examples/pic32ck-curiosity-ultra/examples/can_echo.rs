@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The far end of `can_ping`: CAN0 at 250 kbit/s (FD at 500 kbit/s and
-//! 2 Mbit/s when built with `CAN_FD=1`), normal mode, sending back
+//! 2 Mbit/s when built with `CAN_FD=1`; CAN1 with `CAN_PORT=1`), normal mode, sending back
 //! every frame it receives with its identifier's top bit flipped (bit 10 of
 //! a standard ID, bit 28 of an extended one), unless that bit is already
 //! set: those are echoes, its own or another's. Logs a line every second
@@ -49,14 +49,14 @@ fn main() -> ! {
     let mut log = Uart::init(peripherals.SERCOM5, peripherals.PA24, peripherals.PA25);
     let _ = writeln!(log, "\npic32ck-curiosity-ultra echo: CPU {} Hz", pic32ck_curiosity_ultra::pic32c_hal::clocks::generator_hz(0).unwrap_or(0));
     if can_bus::FD {
-        let _ = writeln!(log, "FD, {} and {} bit/s", can_bus::FD_RATES.0, can_bus::FD_RATES.1);
+        let _ = writeln!(log, "{}, FD, {} and {} bit/s", can_bus::PORT, can_bus::FD_RATES.0, can_bus::FD_RATES.1);
     } else {
-        let _ = writeln!(log, "classic, {} bit/s", can_bus::CLASSIC_RATE);
+        let _ = writeln!(log, "{}, classic, {} bit/s", can_bus::PORT, can_bus::CLASSIC_RATE);
     }
-    let mut can = match can_bus::open_bus(peripherals.CAN0, Mode::Normal, peripherals.PB16, peripherals.PB17) {
+    let mut can = match can_bus::open_bus((peripherals.CAN0, peripherals.PB16, peripherals.PB17), (peripherals.CAN1, peripherals.PB23, peripherals.PB24), Mode::Normal) {
         Ok(can) => can,
         Err(e) => {
-            let _ = writeln!(log, "CAN0: {e:?}");
+            let _ = writeln!(log, "{}: {e:?}", can_bus::PORT);
             loop {
                 cortex_m::asm::wfi();
             }
