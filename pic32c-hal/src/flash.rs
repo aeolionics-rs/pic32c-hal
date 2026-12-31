@@ -67,8 +67,10 @@
 //!   brown-out (not tested). A board that must recover by itself needs
 //!   something that can cut the chip's power.
 //!
-//! PFM write protection (PWP) is the application's to set; it is off out of
-//! reset.
+//! PFM write protection (PWP) is the application's to set; it is off after
+//! power-on. On the SG00 other resets clear only its lock (seen on the
+//! bench): pages protected before one stay so until the application, or a
+//! power cycle, lifts it.
 //!
 //! # Boot flash
 //!
