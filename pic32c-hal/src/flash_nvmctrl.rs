@@ -130,6 +130,11 @@ fn ready() -> bool {
     read(INTFLAG) & READY != 0
 }
 
+/// Whether no operation runs.
+pub(crate) fn idle() -> bool {
+    ready()
+}
+
 static WAKER: AtomicWaker = AtomicWaker::new();
 
 /// The NVMCTRL's handler for async operations: bind `NVMCTRL` to it with

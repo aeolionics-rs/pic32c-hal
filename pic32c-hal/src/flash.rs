@@ -44,6 +44,29 @@
 //! An async operation dropped part way finishes before the drop returns (a
 //! row write reads its data from the caller's buffer while it runs).
 //!
+//! # Resets during a write
+//!
+//! On the SG00 a reset while a flash word is being written can hang the
+//! chip: nothing runs after it, and neither the reset pin nor a watchdog
+//! ends it, only turning the power off and on. On the bench (one PIC32CM
+//! SG00 Curiosity Pro, silicon A0) 42 of about 3,870 resets that landed
+//! among the writes to a page did so, whether they came from the reset pin,
+//! `SYSRESETREQ` or the watchdog, with `PREPG` or without; none of about
+//! 3,220 that cut a page erase did. The errata (DS80001141A) don't list it.
+//! The data sheet's table 31-2 has only a power-on reset, or leaving backup
+//! sleep, reset the flash panel's controller, which may be why. The other
+//! chips haven't been tested. So:
+//!
+//! - Reset from software with
+//!   [`reset::system_reset`](crate::reset::system_reset), which waits for
+//!   the operation under way, in panic and fault handlers too.
+//! - Keep the watchdog from running out during a write: feed it before each
+//!   one, and split long ones. A 1 KiB row takes about 8 ms, and a 4 KiB
+//!   page about 32 ms, more by flash words.
+//! - The driver can't hold off the reset pin, a debugger's reset or a
+//!   brown-out (not tested). A board that must recover by itself needs
+//!   something that can cut the chip's power.
+//!
 //! PFM write protection (PWP) is the application's to set; it is off out of
 //! reset.
 //!
@@ -508,6 +531,11 @@ fn start(operation: Operation, address: u32, setup: impl FnOnce()) -> Result<(),
 /// Whether the operation started has ended (DONE or an error).
 fn ended() -> bool {
     read(STATUS) & STATUS_BUSY == 0 && read(INTFLAG) & (DONE | ERRORS) != 0
+}
+
+/// Whether no operation runs, the HAL's or another's.
+pub(crate) fn idle() -> bool {
+    read(STATUS) & STATUS_BUSY == 0
 }
 
 /// Ends the operation: its flags, the mutex back, the cache invalidated.

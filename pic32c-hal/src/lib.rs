@@ -31,6 +31,7 @@
 //! - [`trng`]: the true random number generator, with the `rand_core`
 //!   0.6, 0.9 and 0.10 traits, or (feature `embassy-crypto-rng`) as
 //!   `embassy-crypto`'s health-checked random number driver;
+//! - [`reset`]: a software reset that waits for the flash first;
 //! - [`wdt`]: the watchdog, and why the chip last reset;
 //! - [`i2c`]: a SERCOM as an I2C host, blocking or on interrupts, with
 //!   embedded-hal and embedded-hal-async;
@@ -113,6 +114,7 @@ pub mod i2c;
 pub mod mode;
 #[cfg(pic32ck)]
 pub mod ram;
+pub mod reset;
 #[cfg(any(rtc_v3, rtc_v0))]
 pub mod rtc;
 pub mod sercom;

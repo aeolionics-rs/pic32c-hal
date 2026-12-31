@@ -22,6 +22,11 @@
 //! fuse turns it on, or on always, [`Watchdog::start`] reports that instead
 //! of changing it.
 //!
+//! On the PIC32CM SG00, don't let it run out while flash is being written:
+//! that can hang the chip until its power is cycled, and the watchdog
+//! doesn't end the hang (see [the flash driver's
+//! docs](crate::flash#resets-during-a-write)).
+//!
 //! [`Watchdog::new`] takes the `WDT` peripheral and a
 //! [`bind_interrupts!`](crate::bind_interrupts) type binding its vector
 //! (`WDT`, the early warning) to [`InterruptHandler`].
