@@ -152,9 +152,12 @@ const _: () = {
 pub(crate) const TX_BUFFERS: usize = 8;
 /// Tx event FIFO elements, one per transmit buffer.
 pub(crate) const TX_EVENTS: usize = TX_BUFFERS;
-/// Receive FIFO 0's elements: 16 frames, 1.9 ms of a 250 kbit/s bus at its
-/// densest (classic frames of no data, 47 bits plus 3 of intermission).
-pub(crate) const RX_FIFO: usize = 16;
+/// The message RAM types' default room for received frames, in receive FIFO
+/// 0, which holds them until the interrupt handler takes them: 16, or 3.2 ms
+/// of a 250 kbit/s bus at its densest (standard frames of no data, 47 bits
+/// plus 3 of intermission), or 8.4 ms of extended frames of eight bytes (131
+/// bits or more).
+pub const RX_FRAMES: usize = 16;
 /// The message RAM types' default room for standard (11-bit) acceptance
 /// filters, one word each.
 pub const STANDARD_FILTERS: usize = 8;
@@ -163,10 +166,10 @@ pub const STANDARD_FILTERS: usize = 8;
 /// only.
 pub const EXTENDED_FILTERS: usize = 16;
 
-/// The same counts as the configuration registers take them.
-#[expect(clippy::cast_possible_truncation, reason = "each is at most 64")]
-pub(crate) const COUNTS: (u32, u32, u32) = (TX_BUFFERS as u32, TX_EVENTS as u32, RX_FIFO as u32);
-const _: () = assert!(TX_BUFFERS <= 32 && TX_EVENTS <= 32 && RX_FIFO <= 64);
+/// The transmit counts as the configuration registers take them.
+#[expect(clippy::cast_possible_truncation, reason = "each is at most 32")]
+pub(crate) const COUNTS: (u32, u32) = (TX_BUFFERS as u32, TX_EVENTS as u32);
+const _: () = assert!(TX_BUFFERS <= 32 && TX_EVENTS <= 32);
 
 /// A receive or transmit element: two header words and `W` data words, 8
 /// bytes (`W` 2, `RXESC`/`TXESC` code 0) for classic channels or 64 (`W` 16,
@@ -190,25 +193,26 @@ impl<const W: usize> Element<W> {
 /// standard and extended filter lists, receive FIFO 0, the Tx event FIFO and
 /// the transmit buffers.
 #[repr(C)]
-pub(crate) struct Sections<const W: usize, const S: usize, const E: usize> {
+pub(crate) struct Sections<const W: usize, const S: usize, const E: usize, const R: usize> {
     standard_filters: [Reg; S],
     extended_filters: [[Reg; 2]; E],
-    rx_fifo: [Element<W>; RX_FIFO],
+    rx_fifo: [Element<W>; R],
     tx_events: [[Reg; 2]; TX_EVENTS],
     tx_buffers: [Element<W>; TX_BUFFERS],
 }
 
-impl<const W: usize, const S: usize, const E: usize> Sections<W, S, E> {
+impl<const W: usize, const S: usize, const E: usize, const R: usize> Sections<W, S, E, R> {
     const fn new() -> Self {
         // The controller's limits: 128 standard filter elements, 64 extended.
         // At least one of each, or frames of a kind with none couldn't be
         // rejected while filters of the other kind are set.
         const { assert!(S >= 1 && E >= 1, "at least one standard and one extended filter") };
         const { assert!(S <= 128 && E <= 64, "at most 128 standard and 64 extended filters") };
+        const { assert!(R >= 1 && R <= 64, "room for 1 to 64 received frames") };
         Self {
             standard_filters: [const { Reg::new() }; S],
             extended_filters: [const { [Reg::new(), Reg::new()] }; E],
-            rx_fifo: [const { Element::new() }; RX_FIFO],
+            rx_fifo: [const { Element::new() }; R],
             tx_events: [const { [Reg::new(), Reg::new()] }; TX_EVENTS],
             tx_buffers: [const { Element::new() }; TX_BUFFERS],
         }
@@ -222,6 +226,7 @@ impl<const W: usize, const S: usize, const E: usize> Sections<W, S, E> {
             extended_filters: core::ptr::from_ref(&self.extended_filters) as usize,
             standard_capacity: S,
             extended_capacity: E,
+            rx_capacity: R,
             rx_fifo: core::ptr::from_ref(&self.rx_fifo) as usize,
             tx_events: core::ptr::from_ref(&self.tx_events) as usize,
             tx_buffers: core::ptr::from_ref(&self.tx_buffers) as usize,
@@ -236,7 +241,17 @@ impl<const W: usize, const S: usize, const E: usize> Sections<W, S, E> {
 /// filters (by default 8 and 16: 608 bytes in all; at least one of each), so
 /// the smallest parts (a SAM C21's 32 KiB of SRAM, say) lose little to it; a
 /// build that filters extended identifiers only might take
-/// `ClassicMessageRam<1, 16>`. The application declares one per
+/// `ClassicMessageRam<1, 16>`.
+///
+/// It also has room for `RECEIVED` frames, 1 to 64 (by default
+/// [`RX_FRAMES`], 16), 16 bytes each here and 72 in an [`FdMessageRam`]: what
+/// the controller takes in while the interrupt handler can't run. A program
+/// that stalls the CPU for longer than 16 frames last, by erasing the flash
+/// it runs from, say, takes more: `ClassicMessageRam<8, 16, 64>`. The handler
+/// then moves them all to the [`State`](crate::can::State) at once, so give
+/// that room for them too.
+///
+/// The application declares one per
 /// controller in SRAM (a `static_cell::ConstStaticCell`, say), and gives it
 /// to [`Can::new`](crate::can::Can::new).
 ///
@@ -244,25 +259,27 @@ impl<const W: usize, const S: usize, const E: usize> Sections<W, S, E> {
 /// forms shares `MRCFG.OFFSET`'s upper 16 bits: [`Can::new`](crate::can::Can::new)
 /// checks, rather than an alignment that would waste RAM to guarantee it.
 #[repr(C)]
-pub struct ClassicMessageRam<const STANDARD: usize = STANDARD_FILTERS, const EXTENDED: usize = EXTENDED_FILTERS>(Sections<2, STANDARD, EXTENDED>);
+pub struct ClassicMessageRam<const STANDARD: usize = STANDARD_FILTERS, const EXTENDED: usize = EXTENDED_FILTERS, const RECEIVED: usize = RX_FRAMES>(Sections<2, STANDARD, EXTENDED, RECEIVED>);
 
 /// A controller's message RAM for an FD channel (or a classic one): 64-byte
 /// data fields, room for any frame (by default 1,952 bytes with the filter
 /// lists). As [`ClassicMessageRam`] otherwise.
 #[repr(C)]
-pub struct FdMessageRam<const STANDARD: usize = STANDARD_FILTERS, const EXTENDED: usize = EXTENDED_FILTERS>(Sections<16, STANDARD, EXTENDED>);
+pub struct FdMessageRam<const STANDARD: usize = STANDARD_FILTERS, const EXTENDED: usize = EXTENDED_FILTERS, const RECEIVED: usize = RX_FRAMES>(Sections<16, STANDARD, EXTENDED, RECEIVED>);
 
 const _: () = assert!(core::mem::size_of::<ClassicMessageRam>() == 608);
 const _: () = assert!(core::mem::size_of::<ClassicMessageRam<1, 16>>() == 580);
+const _: () = assert!(core::mem::size_of::<ClassicMessageRam<8, 16, 64>>() == 1376);
 const _: () = assert!(core::mem::size_of::<FdMessageRam>() == 1952);
+const _: () = assert!(core::mem::size_of::<FdMessageRam<8, 16, 64>>() == 5408);
 
 // SAFETY: the controller and the one channel that owns the RAM are its only
 // users, the channel touching it with the critical section held.
-unsafe impl<const S: usize, const E: usize> Sync for ClassicMessageRam<S, E> {}
+unsafe impl<const S: usize, const E: usize, const R: usize> Sync for ClassicMessageRam<S, E, R> {}
 // SAFETY: as above.
-unsafe impl<const S: usize, const E: usize> Sync for FdMessageRam<S, E> {}
+unsafe impl<const S: usize, const E: usize, const R: usize> Sync for FdMessageRam<S, E, R> {}
 
-impl<const S: usize, const E: usize> ClassicMessageRam<S, E> {
+impl<const S: usize, const E: usize, const R: usize> ClassicMessageRam<S, E, R> {
     /// Message RAM for one controller, zeroed.
     #[must_use]
     pub const fn new() -> Self {
@@ -270,7 +287,7 @@ impl<const S: usize, const E: usize> ClassicMessageRam<S, E> {
     }
 }
 
-impl<const S: usize, const E: usize> FdMessageRam<S, E> {
+impl<const S: usize, const E: usize, const R: usize> FdMessageRam<S, E, R> {
     /// Message RAM for one controller, zeroed.
     #[must_use]
     pub const fn new() -> Self {
@@ -278,13 +295,13 @@ impl<const S: usize, const E: usize> FdMessageRam<S, E> {
     }
 }
 
-impl<const S: usize, const E: usize> Default for ClassicMessageRam<S, E> {
+impl<const S: usize, const E: usize, const R: usize> Default for ClassicMessageRam<S, E, R> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const S: usize, const E: usize> Default for FdMessageRam<S, E> {
+impl<const S: usize, const E: usize, const R: usize> Default for FdMessageRam<S, E, R> {
     fn default() -> Self {
         Self::new()
     }
@@ -292,8 +309,8 @@ impl<const S: usize, const E: usize> Default for FdMessageRam<S, E> {
 
 mod sealed {
     pub trait Sealed {}
-    impl<const S: usize, const E: usize> Sealed for super::ClassicMessageRam<S, E> {}
-    impl<const S: usize, const E: usize> Sealed for super::FdMessageRam<S, E> {}
+    impl<const S: usize, const E: usize, const R: usize> Sealed for super::ClassicMessageRam<S, E, R> {}
+    impl<const S: usize, const E: usize, const R: usize> Sealed for super::FdMessageRam<S, E, R> {}
 }
 
 /// Message RAM for [`Can::new`](crate::can::Can::new):
@@ -303,13 +320,13 @@ pub trait MessageRam: sealed::Sealed + Sync + 'static {
     fn layout(&'static self) -> Ram;
 }
 
-impl<const S: usize, const E: usize> MessageRam for ClassicMessageRam<S, E> {
+impl<const S: usize, const E: usize, const R: usize> MessageRam for ClassicMessageRam<S, E, R> {
     fn layout(&'static self) -> Ram {
         self.0.layout(0)
     }
 }
 
-impl<const S: usize, const E: usize> MessageRam for FdMessageRam<S, E> {
+impl<const S: usize, const E: usize, const R: usize> MessageRam for FdMessageRam<S, E, R> {
     fn layout(&'static self) -> Ram {
         self.0.layout(ESC_64)
     }
@@ -327,6 +344,8 @@ pub struct Ram {
     /// Filter elements each list has room for.
     standard_capacity: usize,
     extended_capacity: usize,
+    /// Receive FIFO 0's elements.
+    rx_capacity: usize,
     rx_fifo: usize,
     tx_events: usize,
     tx_buffers: usize,
@@ -361,6 +380,11 @@ impl Ram {
     /// Filter elements the lists have room for: standard, extended.
     pub(crate) const fn filter_capacity(&self) -> (usize, usize) {
         (self.standard_capacity, self.extended_capacity)
+    }
+
+    /// Frames receive FIFO 0 has room for.
+    pub(crate) const fn rx_capacity(&self) -> usize {
+        self.rx_capacity
     }
 
     pub(crate) const fn standard_filters_start(&self) -> u32 {
@@ -422,7 +446,7 @@ impl Ram {
     /// Word `word` (headers first, then data) of receive FIFO 0's element
     /// `index`.
     pub(crate) fn rx_word(&self, index: usize, word: usize) -> &'static Reg {
-        debug_assert!(index < RX_FIFO && word < 2 + self.data_words);
+        debug_assert!(index < self.rx_capacity && word < 2 + self.data_words);
         Self::word(self.rx_fifo + index * self.element_bytes(), word)
     }
 

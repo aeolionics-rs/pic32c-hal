@@ -68,7 +68,7 @@ use can_hal::{AbortError, AsyncReceiveEvents, BusState, BusStatistics, BusStatus
 #[cfg(feature = "embassy-time")]
 pub use clock::EmbassyClock;
 pub use instance::{Instance, InterruptHandler, RxPin, TxPin};
-pub use registers::{ClassicMessageRam, EXTENDED_FILTERS, FdMessageRam, MessageRam, STANDARD_FILTERS};
+pub use registers::{ClassicMessageRam, EXTENDED_FILTERS, FdMessageRam, MessageRam, RX_FRAMES, STANDARD_FILTERS};
 pub use state::State;
 pub use timing::BitTiming;
 
@@ -694,7 +694,9 @@ fn configure(r: &RegisterBlock, ram: Ram, config: Config, lists: (usize, usize))
     r.xidfc.write(ram.extended_filters_start() | (extended << FILTERS_SIZE_SHIFT));
     r.xidam.write(0x1FFF_FFFF);
     r.gfc.write(GFC_ANFS_REJECT | GFC_ANFE_REJECT);
-    r.rxf0c.write(ram.rx_fifo_start() | (COUNTS.2 << RXF0C_F0S_SHIFT));
+    #[expect(clippy::cast_possible_truncation, reason = "at most 64")]
+    let received = ram.rx_capacity() as u32;
+    r.rxf0c.write(ram.rx_fifo_start() | (received << RXF0C_F0S_SHIFT));
     r.rxf1c.write(0);
     r.rxbc.write(0);
     r.txefc.write(ram.tx_events_start() | (COUNTS.1 << TXEFC_EFS_SHIFT));
@@ -752,7 +754,7 @@ fn accept_all(ram: Ram, lists: (usize, usize)) {
 /// Zeroes the message RAM's frame sections, which the controller reads
 /// before it writes; the filter lists stay as set.
 fn clear(ram: Ram) {
-    for index in 0..registers::RX_FIFO {
+    for index in 0..ram.rx_capacity() {
         for word in 0..2 + ram.data_words() {
             ram.rx_word(index, word).write(0);
         }

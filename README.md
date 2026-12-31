@@ -74,7 +74,8 @@ The plan is to publish to crates.io once these have stabilized.
     (`Filterable`), bus status, recovery and statistics. `Can::new` takes
     the controller, a `bind_interrupts!` type, TX and RX pins typed from the
     pin multiplexing table, message RAM (`ClassicMessageRam` or
-    `FdMessageRam`, sized for its filter lists) and a `State`, and feeds the
+    `FdMessageRam`, sized for its filter lists and for the frames the
+    controller holds, 16 by default and up to 64) and a `State`, and feeds the
     kernel clock from the generator its `Config` names (2 by default).
     `Config::classic` and `Config::fd` solve the timing for the bit rates
     given, sampled at 87.5 % and the data phase at 80 %, and `EmbassyClock`
