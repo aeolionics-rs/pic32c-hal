@@ -20,7 +20,7 @@ macro_rules! port {
         /// controllers' interrupts: a program that binds them itself leaves it
         /// off.
         pub mod $module {
-            use pic32c_hal::can::{Can, ClassicMessageRam, Config, EmbassyClock, Error, FdMessageRam, InterruptHandler, MessageRam, Mode, State};
+            use pic32c_hal::can::{Can, ChannelFrame, ClassicMessageRam, Config, EmbassyClock, Error, FdMessageRam, InterruptHandler, MessageRam, Mode, State};
             use pic32c_hal::{Peri, bind_interrupts, peripherals};
             use static_cell::ConstStaticCell;
 
@@ -79,6 +79,40 @@ macro_rules! port {
                 if config.data.is_some() { start(can, config, tx, rx, &FD_RAM) } else { start(can, config, tx, rx, &RAM) }
             }
 
+            /// The port with `config`, started, in message RAM and a state of
+            /// the program's own, for other lengths than the functions above
+            /// have: 16 frames held by the controller, [`EVENTS`] queued by the
+            /// channel. A program that stalls the CPU, erasing the flash it
+            /// runs from, say, has the controller hold up to 64 frames:
+            ///
+            /// ```ignore
+            /// static RAM: ConstStaticCell<ClassicMessageRam<8, 16, 64>> = ConstStaticCell::new(ClassicMessageRam::new());
+            /// static STATE: State<EmbassyClock, 128> = State::new();
+            ///
+            /// let config = Config::classic(GEN_CAN, 250_000)?;
+            /// let can = can0::open_in(p.CAN0, config, p.PB16, p.PB17, RAM.take(), &STATE)?;
+            /// ```
+            ///
+            /// The channel is then a `Can<EmbassyClock, 128>`. [`State`] says
+            /// how many events a length needs. An FD channel needs an
+            /// [`FdMessageRam`].
+            ///
+            /// # Errors
+            ///
+            /// The driver's, as [`Can::new`] and [`Can::start`] give them.
+            pub fn open_in<const N: usize, F: ChannelFrame>(
+                can: Peri<'static, peripherals::$can>,
+                config: Config,
+                tx: Peri<'static, peripherals::$tx>,
+                rx: Peri<'static, peripherals::$rx>,
+                ram: &'static mut impl MessageRam,
+                state: &'static State<EmbassyClock, N, F>,
+            ) -> Result<Can<EmbassyClock, N, F>, Error> {
+                let mut can = Can::new(can, Irqs, tx, rx, ram, state, config)?;
+                can.start()?;
+                Ok(can)
+            }
+
             fn start<R: MessageRam>(
                 can: Peri<'static, peripherals::$can>,
                 config: Config,
@@ -86,10 +120,7 @@ macro_rules! port {
                 rx: Peri<'static, peripherals::$rx>,
                 ram: &'static ConstStaticCell<R>,
             ) -> Result<Channel, Error> {
-                let ram = ram.try_take().ok_or(Error::StateInUse)?;
-                let mut can = Can::new(can, Irqs, tx, rx, ram, &STATE, config)?;
-                can.start()?;
-                Ok(can)
+                open_in(can, config, tx, rx, ram.try_take().ok_or(Error::StateInUse)?, &STATE)
             }
         }
     };

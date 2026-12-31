@@ -14,7 +14,7 @@ use critical_section::Mutex;
 use crate::can::frame::{self, Element};
 use crate::can::order::{MAILBOXES, Outstanding, outcome};
 use crate::can::registers::{
-    self, CCCR_CCE, CCCR_INIT, IR_PEA, IR_PED, IR_RF0L, IR_TOO, PSR_BO, PSR_DLEC_SHIFT, PSR_EP, PSR_EW, PSR_LEC_SHIFT, RX_FIFO, RXFS_FFL_MASK, RXFS_FGI_MASK, RXFS_FGI_SHIFT, Ram, Reg, RegisterBlock, Regs, TX_EVENTS, TXEFS_EFFL_MASK, TXEFS_EFGI_MASK,
+    self, CCCR_CCE, CCCR_INIT, IR_PEA, IR_PED, IR_RF0L, IR_TOO, PSR_BO, PSR_DLEC_SHIFT, PSR_EP, PSR_EW, PSR_LEC_SHIFT, RXFS_FFL_MASK, RXFS_FGI_MASK, RXFS_FGI_SHIFT, Ram, Reg, RegisterBlock, Regs, TX_EVENTS, TXEFS_EFFL_MASK, TXEFS_EFGI_MASK,
     TXEFS_EFGI_SHIFT,
 };
 use crate::can::{ChannelFrame, Clock};
@@ -25,6 +25,12 @@ use can_common::queue::Queue;
 /// The state a [`Can`](crate::can::Can) channel shares with its interrupt handler,
 /// with room for `N` events of frames `F`. Declare one per controller as a
 /// `static`, give it to [`Can::new`](crate::can::Can::new).
+///
+/// Received frames leave room for the reports of up to eight transmissions
+/// outstanding and a change of bus state. So to take in a full receive FIFO
+/// at once, after the interrupt handler was held off, `N` is at least nine
+/// more than the frames the message RAM has room for: 73 for 64 of them, and
+/// more by however many events the program may have left unread.
 ///
 /// `F` is the channel's frame type ([`ChannelFrame`]): [`Frame`], the default,
 /// for classic and FD frames, or [`CanFrame`](can_hal::CanFrame) for classic
@@ -62,26 +68,6 @@ pub(crate) struct Inner<T, const N: usize, F> {
     /// The filter list lengths in use: standard, extended.
     pub(crate) filter_lists: (usize, usize),
 }
-
-/// Something that happened, with the bit-time stamp of its start of frame.
-enum Happening {
-    Sent { mailbox: u8 },
-    Received(Frame),
-}
-
-impl Happening {
-    /// Sent before received when both started together: a frame received in
-    /// loopback is reported after its own transmission.
-    const fn rank(&self) -> u8 {
-        match self {
-            Self::Sent { .. } => 0,
-            Self::Received(_) => 1,
-        }
-    }
-}
-
-/// At most a full Tx event FIFO and a full receive FIFO 0.
-const MAX_HAPPENINGS: usize = TX_EVENTS + RX_FIFO;
 
 impl<C: Clock, const N: usize, F: ChannelFrame> State<C, N, F> {
     /// A state with no controller yet.
@@ -162,12 +148,11 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
         let cancelled = r.txbcf.read();
         let sent = r.txbto.read();
 
-        let mut happened: [Option<(u16, Happening)>; MAX_HAPPENINGS] = [const { None }; MAX_HAPPENINGS];
+        // Transmissions sent, from the Tx event FIFO: each its start of frame
+        // and its buffer, which is the message marker.
+        let mut events = [(0, 0); TX_EVENTS];
         let mut count = 0;
-
-        // Transmissions sent, from the Tx event FIFO: the message marker is
-        // the buffer the frame was in.
-        for _ in 0..TX_EVENTS {
+        for event in &mut events {
             let txefs = r.txefs.read();
             if txefs & TXEFS_EFFL_MASK == 0 {
                 break;
@@ -175,41 +160,23 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
             let index = (txefs >> TXEFS_EFGI_SHIFT) & TXEFS_EFGI_MASK;
             let e1 = ram.tx_event_word(index as usize, 1).read();
             r.txefa.write(index);
-            let mailbox = (e1 >> registers::H1_MM_SHIFT) as u8;
-            happened[count] = Some((frame::time(e1), Happening::Sent { mailbox }));
+            *event = (frame::time(e1), (e1 >> registers::H1_MM_SHIFT) as u8);
             count += 1;
         }
 
-        // Received frames, from FIFO 0.
-        for _ in 0..RX_FIFO {
+        // Received frames, from FIFO 0, each read as it is queued: the FIFO
+        // may hold 64, too many to gather on the interrupt's stack.
+        let received = (0..ram.rx_capacity()).map_while(|_| {
             let rxfs = r.rxf0s.read();
             if rxfs & RXFS_FFL_MASK == 0 {
-                break;
+                return None;
             }
             let index = (rxfs >> RXFS_FGI_SHIFT) & RXFS_FGI_MASK;
             let element = read_element(ram, |word| ram.rx_word(index as usize, word));
             r.rxf0a.write(index);
-            happened[count] = Some((frame::time(element.h1), Happening::Received(frame::decode(&element))));
-            count += 1;
-        }
-
-        // Into the order they had on the bus, by start of frame. The stamps
-        // are 16 bits of bit time, so ordering by difference holds while they
-        // span less than 32768 bits (65 ms at 500 kbit/s).
-        let happened = &mut happened[..count];
-        if let Some(&Some((reference, _))) = happened.first() {
-            #[expect(clippy::cast_possible_wrap, reason = "the difference, as a signed offset")]
-            happened.sort_unstable_by_key(|h| h.as_ref().map(|(time, happening)| (time.wrapping_sub(reference) as i16, happening.rank())));
-        }
-        for (_, happening) in happened.iter_mut().filter_map(Option::take) {
-            match happening {
-                Happening::Sent { mailbox } => {
-                    self.counts.sent();
-                    self.outstanding.finish(mailbox, Some(now.clone()));
-                }
-                Happening::Received(frame) => self.push_received(frame, now),
-            }
-        }
+            Some((frame::time(element.h1), frame::decode(&element)))
+        });
+        self.take_in(&events[..count], received, now);
 
         // Transmissions that ended without being sent: cancelled, or, without
         // automatic retransmission, failed. Their buffer was no longer
@@ -235,6 +202,36 @@ impl<T: Clone, const N: usize, F: ChannelFrame> Inner<T, N, F> {
         if let Some(waker) = self.waker.take() {
             waker.wake();
         }
+    }
+
+    /// Queues the frames `received` and the reports of those `sent` (each a
+    /// start of frame and a buffer) in the order they started on the bus. Each
+    /// FIFO is in that order already, so this only merges the two. A frame
+    /// sent goes before one received that started with it: in loopback, a
+    /// frame is received after its own transmission is reported.
+    ///
+    /// The stamps are 16 bits of bit time, so ordering by difference holds
+    /// while they span less than 32768 bits (65 ms at 500 kbit/s).
+    fn take_in(&mut self, sent: &[(u16, u8)], received: impl Iterator<Item = (u16, Frame)>, now: &T) {
+        let mut sent = sent.iter().copied().peekable();
+        for (time, frame) in received {
+            #[expect(clippy::cast_possible_wrap, reason = "the difference, as a signed offset")]
+            while let Some((_, mailbox)) = sent.next_if(|&(started, _)| started.wrapping_sub(time) as i16 <= 0) {
+                self.finish_sent(mailbox, now);
+            }
+            self.push_received(frame, now);
+        }
+        for (_, mailbox) in sent {
+            self.finish_sent(mailbox, now);
+        }
+    }
+
+    /// Counts the frame in `mailbox` sent, and queues its report if those
+    /// before it have been.
+    fn finish_sent(&mut self, mailbox: u8, now: &T) {
+        self.counts.sent();
+        self.outstanding.finish(mailbox, Some(now.clone()));
+        self.push_reports();
     }
 
     /// Without retransmission, a frame that fails raises no interrupt of its
@@ -416,7 +413,7 @@ pub(crate) const fn bus_state(psr: u32) -> BusState {
 mod tests {
     use core::time::Duration;
 
-    use can_hal::{CanFdFrame, CanFrame, CanId, Event, Frame};
+    use can_hal::{CanFdFrame, CanFrame, CanId, Event, Frame, Outcome, TransmitId};
 
     use super::State;
     use crate::can::{ChannelFrame, Clock};
@@ -475,5 +472,58 @@ mod tests {
         let Frame::Can(expected) = classic() else { unreachable!() };
         assert_eq!(queued, [expected.clone(), expected]);
         assert_eq!((received, dropped), (3, 1));
+    }
+
+    fn numbered(id: u16) -> Frame {
+        Frame::Can(CanFrame::new(CanId::new_standard(id).unwrap(), &[]).unwrap())
+    }
+
+    /// What a state of `N` events queues when it takes in `sent` and
+    /// `received` (each a start of frame and a buffer or an identifier), with
+    /// `outstanding` transmissions in buffers 0 up, and the frames it drops.
+    /// A report is `Err` of its transmission, a frame `Ok` of its identifier.
+    fn take_in<const N: usize>(outstanding: u8, sent: &[(u16, u8)], received: &[(u16, u16)]) -> (std::vec::Vec<Result<u16, u32>>, u64) {
+        let state: State<Never, N> = State::new();
+        state.with(|inner| {
+            for mailbox in 0..outstanding {
+                inner.outstanding.push(TransmitId(u32::from(mailbox)), mailbox);
+            }
+            inner.take_in(sent, received.iter().map(|&(time, id)| (time, numbered(id))), &0);
+            let mut queued = std::vec::Vec::new();
+            while let Some(event) = inner.events.pop() {
+                queued.push(match event {
+                    Event::Received(frame) => match frame.frame() {
+                        Frame::Can(frame) => match frame.id() {
+                            CanId::Standard(id) => Ok(id),
+                            CanId::Extended(_) => unreachable!(),
+                        },
+                        Frame::Fd(_) => unreachable!(),
+                    },
+                    Event::Transmitted { id, outcome: Outcome::Sent(_) } => Err(id.0),
+                    _ => unreachable!(),
+                });
+            }
+            (queued, inner.counts.rx_dropped)
+        })
+    }
+
+    #[test]
+    fn frames_sent_and_received_are_queued_as_they_started() {
+        // Across the stamps' wrap, the second received a loopback of the
+        // first sent.
+        let (queued, dropped) = take_in::<32>(3, &[(0xFFF0, 0), (0x0010, 1), (0x0200, 2)], &[(0xFF00, 10), (0xFFF0, 11), (0x0100, 12)]);
+        assert_eq!(queued, [Ok(10), Err(0), Ok(11), Err(1), Ok(12), Err(2)]);
+        assert_eq!(dropped, 0);
+    }
+
+    #[test]
+    fn a_full_fifo_of_64_needs_a_queue_of_73() {
+        let received: std::vec::Vec<(u16, u16)> = (0..64).map(|i| (i * 131, i)).collect();
+        let expected: std::vec::Vec<Result<u16, u32>> = (0..64).map(Ok).collect();
+        // Beside eight transmissions still to be reported.
+        assert_eq!(take_in::<73>(8, &[], &received), (expected.clone(), 0));
+        assert_eq!(take_in::<72>(8, &[], &received), (expected[..63].to_vec(), 1));
+        // Even with none, 64 events aren't enough.
+        assert_eq!(take_in::<64>(0, &[], &received).1, 1);
     }
 }
