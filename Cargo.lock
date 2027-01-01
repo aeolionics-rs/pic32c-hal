@@ -1503,6 +1503,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pic32cm-gc00-pac"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "critical-section",
+ "vcell",
+]
+
+[[package]]
 name = "pic32cm-gv-curiosity-nano"
 version = "0.1.0"
 dependencies = [
