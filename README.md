@@ -498,8 +498,10 @@ The plan is to publish to crates.io once these have stabilized.
   words at 53 MB/s), `uart_dma`, `uart_ring` (50,000 bytes), `spi` (to
   12 MHz), `can_loopback` (every classic and FD frame), `flash` and
   `flash_async` (page erase 19.5 ms, 1 KiB row 7.9 ms, 16-byte word 129 µs)
-  and `flash_ecc` (4 KiB read checked in 739 µs; the board's fuses lock ECC
-  on, so its bypass checks don't run).
+  `flash_ecc` (4 KiB read checked in 739 µs; the board's fuses lock ECC
+  on, so its bypass checks don't run), `open_drain` (1.8 MHz through the
+  pin's pull-up) and `nmi` (every level and edge, 4 µs after the pin
+  moved or the NMI was armed).
 - `pac/pic32cm-gv00-pac`: the PIC32CM3204GV00064's PAC, from the
   PIC32CM-GV_DFP 1.3.47 SVD (svd2rust 0.37.1 and form). The SVD has no
   PTC, so neither has the PAC.
@@ -718,8 +720,7 @@ PIC32CM GC00:
 - `usb` hasn't run on a GC00: the Curiosity Nano (revision 1) has D+ and D-
   crossed between its target USB-C and the chip (sheet 2 of its schematic),
   so a host sees a low-speed device it can't address.
-- Not yet run: CAN with other nodes, `open_drain`, `nmi`, `i2c`, and
-  the 64- and 100-pin chips.
+- Not yet run: CAN with other nodes, `i2c`, and the 64- and 100-pin chips.
 
 PIC32CM SG00:
 
