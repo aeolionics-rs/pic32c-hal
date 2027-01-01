@@ -62,8 +62,8 @@
 //! - Reset from software with
 //!   [`reset::system_reset`](crate::reset::system_reset), which waits for
 //!   the operation under way, in panic and fault handlers too. None of 6,000
-//!   such resets hung the SG00, about 3,000 of them asked for during a
-//!   write, nor did 2,000 the GC00.
+//!   such resets hung the SG00, about 3,000 of them asked for within 0.2 ms
+//!   of starting a word's write, nor did 2,000 the GC00.
 //! - Keep the watchdog from running out during a write: feed it before each
 //!   one, and split long ones. A 1 KiB row takes about 8 ms, and a 4 KiB
 //!   page about 32 ms, more by flash words.
