@@ -45,9 +45,9 @@ use crate::interrupt::{Interrupt, InterruptExt};
 use crate::{Peri, PeripheralType, peripherals};
 
 /// The controller's register block, and its channels.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const DMAC_BASE: usize = 0x4480_2000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const CHANNELS: usize = 8;
 #[cfg(pic32cm_pl)]
 const DMAC_BASE: usize = 0x4100_6000;
@@ -90,7 +90,7 @@ const INT_ALL: u8 = INT_TERR | INT_TCMPL | INT_SUSP;
 /// The DMAC's bus clocks, as MCLK registers and their bits. The SG00's
 /// are CLKMSK0's bits 28 (AHB) and 29 (APB) (table 28-2), on at reset; the
 /// PL10's AHBMASK bit 7, on at reset, and APBBMASK bit 3, off.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const MCLK_DMAC: [(usize, u32); 1] = [(0x4400_A000 + 0x3C, 0b11 << 28)];
 #[cfg(pic32cm_pl)]
 const MCLK_DMAC: [(usize, u32); 2] = [(0x4000_0800 + 0x10, 1 << 7), (0x4000_0800 + 0x18, 1 << 3)];
@@ -212,7 +212,7 @@ impl Request {
     /// If there is no SERCOM `n`: at compile time in a `const`.
     #[must_use]
     pub const fn sercom_rx(n: u8) -> Self {
-        #[cfg(pic32cm_sg)]
+        #[cfg(pic32cm_sg_gc)]
         {
             assert!(n < 6, "SERCOM0 to SERCOM5");
             // SERCOM0-3 on 4-11, SERCOM4 and 5 on 24-27 (table 7-1).
@@ -318,7 +318,7 @@ macro_rules! channels {
 channels! {
     DMA_CH0 = 0; DMA_CH1 = 1;
 }
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 channels! {
     DMA_CH2 = 2; DMA_CH3 = 3; DMA_CH4 = 4; DMA_CH5 = 5; DMA_CH6 = 6; DMA_CH7 = 7;
 }
@@ -384,7 +384,7 @@ fn start_controller() {
     write32(DMAC_BASE + BASEADDR, FIRST.address(0));
     write32(DMAC_BASE + WRBADDR, WRITE_BACK.address(0));
     write16(CTRL, CTRL_DMAENABLE | CTRL_LVLEN_ALL);
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
     let lines = [Interrupt::DMAC_TCMPL0, Interrupt::DMAC_TCMPL1, Interrupt::DMAC_TCMPL2, Interrupt::DMAC_TCMPL3, Interrupt::DMAC_TCMPL4];
     #[cfg(pic32cm_pl)]
     let lines = [Interrupt::DMAC];
@@ -448,7 +448,7 @@ macro_rules! vectors {
     };
 }
 
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 vectors!(DMAC_TCMPL0 = 0..1, DMAC_TCMPL1 = 1..2, DMAC_TCMPL2 = 2..3, DMAC_TCMPL3 = 3..4, DMAC_TCMPL4 = 4..CHANNELS);
 #[cfg(pic32cm_pl)]
 vectors!(DMAC = 0..CHANNELS);
@@ -960,7 +960,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
     fn sercom_requests() {
         // Table 7-1 / the ATDF's DMAC_ID_RX and _TX.
         assert_eq!(Request::sercom_rx(0).index(), 4);

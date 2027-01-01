@@ -106,9 +106,9 @@ pub(crate) struct RegisterBlock {
 
 /// The SG00's `M_CAN` registers' offset in its wrapper, and the wrapper's
 /// CTRLB.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const WRAPPER_CORE: usize = 0x100;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const WRAPPER_CTRLB: usize = 0x04;
 
 impl RegisterBlock {
@@ -120,7 +120,7 @@ impl RegisterBlock {
     }
 
     /// See the PIC32CK's.
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
     pub(crate) fn ram_offset(&self) -> &Reg {
         let _ = &self.mrcfg;
         // SAFETY: the SG00's `M_CAN` block sits 0x100 into its wrapper's,

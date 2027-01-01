@@ -238,7 +238,7 @@ unsafe extern "C" fn EIC() {
 #[cfg(any(pic32cm_pl, pic32cm_gv))]
 const INTERRUPTS: [Interrupt; LINES] = [Interrupt::EIC; LINES];
 
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 vectors!(
     EIC_EXTINT0 = 0,
     EIC_EXTINT1 = 1,

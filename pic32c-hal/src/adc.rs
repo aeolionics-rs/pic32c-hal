@@ -80,13 +80,13 @@ use crate::{Peri, peripherals};
 
 #[cfg(pic32ck)]
 const ADC: usize = 0x4501_0000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const ADC: usize = 0x4481_8000;
 
 /// The core's interrupt line (channel ready).
 #[cfg(pic32ck)]
 type Line = typelevel::ADC_CORE1;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type Line = typelevel::ADC_REQ1;
 const CTRLA: usize = ADC;
 const CTRLB: usize = ADC + 0x04;
@@ -160,7 +160,7 @@ const POLLS: u32 = 10_000_000;
 const TEMPERATURE_CHANNEL: u8 = 12;
 #[cfg(pic32ck)]
 const VREFINT_CHANNEL: u8 = 13;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const VREFINT_CHANNEL: u8 = 14;
 
 static WAKER: AtomicWaker = AtomicWaker::new();
@@ -352,15 +352,8 @@ macro_rules! impl_adc_pin {
     )*};
 }
 
-// Used by the PIC32CK's pins files; the SG00's inputs are below.
-#[cfg(pic32ck)]
+// Used by the chips' pins files: a smaller package can lack some of the pins.
 pub(crate) use impl_adc_pin;
-
-// The PIC32CK's VINP0-11 are in its package's pins file: a smaller package
-// lacks some of the pins.
-// AIN0-11 on the SG00 (likewise, function B).
-#[cfg(pic32cm_sg)]
-impl_adc_pin!(PA03 = 0, PA04 = 1, PA05 = 2, PA06 = 3, PA07 = 4, PA08 = 5, PA09 = 6, PB00 = 7, PB03 = 8, PB04 = 9, PB05 = 10, PB06 = 11,);
 
 #[cfg(pic32ck)]
 /// The factory's readings, from the CAL OTP (DS60001795 section 27.6.10):
@@ -488,7 +481,7 @@ impl<'d> Adc<'d, Async> {
         let adc = Self::setup(adc, config)?;
         #[cfg(pic32ck)]
         let irq = crate::interrupt::ADC_CORE1;
-        #[cfg(pic32cm_sg)]
+        #[cfg(pic32cm_sg_gc)]
         let irq = crate::interrupt::ADC_REQ1;
         irq.unpend();
         // SAFETY: the handler only masks the ADC's flags and wakes.

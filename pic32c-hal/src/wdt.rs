@@ -46,7 +46,7 @@ use crate::{Peri, peripherals};
 #[cfg(pic32ck)]
 const WDT: usize = 0x4401_6000;
 /// The SG00's (DS60001921 chapter 25: the same IP; RSTC chapter 31).
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const WDT: usize = 0x4400_E000;
 #[cfg(pic32cm_pl)]
 const WDT: usize = 0x4000_2000;
@@ -87,7 +87,7 @@ const CLEAR_KEY: u8 = 0xA5;
 
 #[cfg(pic32ck)]
 const RCAUSE: usize = 0x4400_A000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const RCAUSE: usize = 0x4500_4000;
 /// The PL10's, a 32-bit register after CTRLA; the causes are in its low
 /// byte.

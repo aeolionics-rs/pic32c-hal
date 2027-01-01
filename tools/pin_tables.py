@@ -7,9 +7,9 @@ signals, from the ATDF's pin multiplexing (signal pad, function and IOSET),
 as the invocations of `sercom::impl_pads!`, `can::impl_can_pins!` and
 `eth::impl_rmii_pins!`.
 
-pin_tables.py --pins-file ATDF [ATDF ...] [INSTANCE:PIN=IOSET ...]: prints a
-whole pins file for one package, as `pic32c-hal/src/chip/pic32ck_pins_*.rs`
-are: the package's GPIO pins (for `peripherals!` and `gpio::impl_pin!`),
+pin_tables.py --pins-file ATDF [ATDF ...] [INSTANCE:PIN=IOSET ...]
+[PAD=PIN ...]: prints a whole pins file for one package, as
+`pic32c-hal/src/chip/pic32ck_pins_*.rs` are: the package's GPIO pins (for `peripherals!` and `gpio::impl_pin!`),
 those tables cut to the pins the package has, and the EIC's lines and NMI
 pin. Every ATDF given must come out the same (the same package of other
 devices on the die), or it stops. An ATDF from a pack with a
@@ -18,7 +18,8 @@ pack and the corrections that reach the device named in the file's heading.
 
 A SERCOM or CAN signal the ATDF gives no IOSET needs one on the command line
 (`SERCOM1:PD00=3`); the chip file says where it came from. The Ethernet
-signals have no I/O sets.
+signals have no I/O sets. Where a pinout names a pin by something other than
+its port pad, `USERLDO=PD06` gives the pad.
 """
 import json
 import re
@@ -30,10 +31,14 @@ args = sys.argv[1:]
 pins_file = '--pins-file' in args
 paths = [arg for arg in args if arg.endswith('.atdf')]
 overrides = {}
+renamed = {}
 for arg in args:
     if '=' in arg:
-        key, ioset = arg.split('=')
-        overrides[tuple(key.split(':'))] = int(ioset)
+        key, value = arg.split('=')
+        if ':' in key:
+            overrides[tuple(key.split(':'))] = int(value)
+        else:
+            renamed[key] = value
 if not paths or (len(paths) > 1 and not pins_file):
     sys.exit(__doc__)
 
@@ -88,7 +93,7 @@ def tables(root, pads):
                 lines[s.get('pad')] = int(s.get('index'))
             elif name == 'EIC' and s.get('group') == 'NMI':
                 nmi.add(s.get('pad'))
-            elif name == 'ADC' and s.get('group') == 'VINP':
+            elif name == 'ADC' and s.get('group') in ('VINP', 'ADC0_AIN'):
                 analog[int(s.get('index'))] = s.get('pad')
 
     out = ['crate::sercom::impl_pads! {']
@@ -116,7 +121,7 @@ def package(path):
     root = ET.parse(path).getroot()
     # A device's pinouts (a TQFP and a BGA, say) must carry the same pads.
     # How many pins a pad is on may differ: a supply's, or an exposed pad.
-    pinouts = [{pin.get('pad') for pin in pinout.iter('pin')} for pinout in root.iter('pinout')]
+    pinouts = [{renamed.get(pin.get('pad'), pin.get('pad')) for pin in pinout.iter('pin')} for pinout in root.iter('pinout')]
     if not pinouts or any(pinout != pinouts[0] for pinout in pinouts):
         sys.exit(f'{path}: its pinouts do not carry the same pads; make a file from one ATDF per package')
     pads = pinouts[0]
@@ -126,6 +131,7 @@ def package(path):
     leads = int(sizes[0].group(1)) if sizes and sizes[0] else max(len(list(pinout.iter('pin'))) for pinout in root.iter('pinout'))
     gpio = sorted(pad for pad in pads if PORT_PAD.fullmatch(pad))
     pin_tables, lines, nmi, analog = tables(root, pads)
+    mac = any(line.startswith('crate::eth::') for line in pin_tables)
     out = [
         '/// Calls `$callback!` with `$head`, the peripheral singletons, and then the',
         "/// package's GPIO pins: `peripherals!` takes them all at once.",
@@ -144,7 +150,7 @@ def package(path):
         '',
         *pin_tables,
         '',
-        "// The ADC's inputs (VINP, function B) that have a pin.",
+        "// The ADC's inputs (VINP, function B) that have a pin." if mac else "// The ADC's inputs (AIN, function B) that have a pin.",
         'crate::adc::impl_adc_pin!(' + ', '.join(f'{analog[n]} = {n}' for n in sorted(analog)) + ',);',
         '',
         "// The EIC's lines (function A), and the pins with the NMI on them.",
@@ -156,7 +162,7 @@ def package(path):
         '#[cfg(feature = "exti")]',
         f'crate::exti::impl_nmi_pins!({", ".join(sorted(nmi))});',
     ]
-    return out, leads, len(gpio)
+    return out, leads, len(gpio), mac
 
 
 def wrap(text, width=76):
@@ -186,9 +192,9 @@ def source(path):
 
 if pins_file:
     made = [package(path) for path in paths]
-    if any(lines != made[0][0] for lines, _, _ in made):
+    if any(lines != made[0][0] for lines, *_ in made):
         sys.exit('the ATDFs do not come out the same: ' + ', '.join(Path(path).stem for path in paths))
-    lines, pins, gpio = made[0]
+    lines, pins, gpio, mac = made[0]
     pack, patches = source(paths[0])
     names = ', '.join(Path(path).stem for path in paths)
     print('// SPDX-FileCopyrightText: 2026 Aeolionics, LLC')
@@ -199,8 +205,12 @@ if pins_file:
     print('// input, not this file.')
     print()
     print(f'//! The {pins}-pin package: its {gpio} GPIO pins, the pads of the SERCOMs, the')
-    print("//! CAN controllers and the Ethernet MAC that it has pins for, each with its")
-    print("//! function and I/O set, the ADC's inputs and the EIC's lines.")
+    if mac:
+        print("//! CAN controllers and the Ethernet MAC that it has pins for, each with its")
+        print("//! function and I/O set, the ADC's inputs and the EIC's lines.")
+    else:
+        print("//! CAN controllers that it has pins for, each with its function and I/O set,")
+        print("//! the ADC's inputs and the EIC's lines.")
     print('//!')
     for line in wrap(f'From the pin multiplexing of {names} ({pack}), which give the same.'):
         print(f'//! {line}')

@@ -24,7 +24,10 @@
 //!   pages, 32-bit word writes), `rtc_v3` (the CK's RTC; its OSC32KCTRL
 //!   differs), `eic_v1` (the CK's EIC with one vector and no PINSTATE)
 //!   and `adc_06272` (its ADC, IP 06272, laid out like an AVR Dx's).
-//! - `pic32cm_sg`: the PIC32CM SG00 (Cortex-M23). The PIC32CK's
+//! - `pic32cm_sg_gc`: the PIC32CM SG00 and GC00 (Cortex-M23), with
+//!   `pic32cm_sg` or `pic32cm_gc` for the variant (the GC is the SG without
+//!   `TrustZone`, the HSM, the PUF and the `TrustRAM`, so its own PAC), and
+//!   `pins_048`, `pins_064` or `pins_100` for the package. The PIC32CK's
 //!   `sercom_v6`, `port_v4`, `wdt_v2` and `mcan` (its `M_CAN` is 3.3.0, in a
 //!   wrapper), `dma_u2223` (the SAM D21/C21 kind of DMAC), and `fcw` and
 //!   `fcw_v2` (FCW 04971: NVMOP in its own register, 16-byte quad writes,
@@ -51,7 +54,7 @@
 //!
 //! With feature `time-driver`, it also sets `time_driver` to the counter the
 //! time driver takes: the one a `time-driver-*` feature names, else the
-//! chip's usual one (`tcc0` on the PIC32CK and the SG00, `tc0_tc1` on the
+//! chip's usual one (`tcc0` on the PIC32CK, the SG00 and the GC00, `tc0_tc1` on the
 //! PL10 and the GV00).
 
 use std::env;
@@ -62,11 +65,14 @@ const ALL: &[&str] = &[
     "pic32ck_gc",
     "pic32ck_1025",
     "pic32ck_2051",
+    "pins_048",
     "pins_064",
     "pins_100",
     "pins_144",
     "pic32cm_pl",
+    "pic32cm_sg_gc",
     "pic32cm_sg",
+    "pic32cm_gc",
     "pic32cm_gv",
     "sercom_v6",
     "sercom_v1",
@@ -108,7 +114,8 @@ const PIC32CM_PL_TIMERS: &[&str] = &["tc0_tc1", "tc0", "tc1", "tc2"];
 /// The GV00's: TC0 and TC1 paired, or TC0, TC1 or TC2 alone (the PL10's
 /// names; TC3 to TC7 aren't offered yet).
 const PIC32CM_GV_TIMERS: &[&str] = &["tc0_tc1", "tc0", "tc1", "tc2"];
-const PIC32CM_SG_TIMERS: &[&str] = &["tcc0", "tcc1", "tcc2", "tcc3", "tcc4", "tcc5", "tcc6"];
+/// The SG00's and the GC00's.
+const PIC32CM_SG_GC_TIMERS: &[&str] = &["tcc0", "tcc1", "tcc2", "tcc3", "tcc4", "tcc5", "tcc6"];
 
 const PIC32CK: &[&str] = &[
     "pic32ck",
@@ -132,7 +139,7 @@ const PIC32CK: &[&str] = &[
 
 const PIC32CM_PL: &[&str] = &["pic32cm_pl", "sercom_v1", "port_v1", "dma", "dma_u2223", "wdt_v1", "nvmctrl", "rtc_v3", "eic_v1", "adc_06272"];
 
-const PIC32CM_SG: &[&str] = &["pic32cm_sg", "sercom_v6", "port_v4", "dma", "dma_u2223", "fcw", "fcw_v2", "rtc_v3", "eic_v1", "adc_msh", "wdt_v2", "mcan", "usb_fs"];
+const PIC32CM_SG_GC: &[&str] = &["pic32cm_sg_gc", "sercom_v6", "port_v4", "dma", "dma_u2223", "fcw", "fcw_v2", "rtc_v3", "eic_v1", "adc_msh", "wdt_v2", "mcan", "usb_fs"];
 
 const PIC32CM_GV: &[&str] = &["pic32cm_gv", "sercom_v0", "port_v0", "nvmctrl_v0", "wdt_v0", "rtc_v0", "eic_v0", "adc_u2204", "dac"];
 
@@ -159,11 +166,18 @@ fn main() {
             }
         }
     }
-    for (name, cfgs, timers) in [
-        ("pic32cm6408pl10048", PIC32CM_PL, PIC32CM_PL_TIMERS),
-        ("pic32cm5112sg00100", PIC32CM_SG, PIC32CM_SG_TIMERS),
-        ("pic32cm3204gv00064", PIC32CM_GV, PIC32CM_GV_TIMERS),
+    for (name, variant, package) in [
+        ("pic32cm5112sg00100", "pic32cm_sg", "pins_100"),
+        ("pic32cm5112gc00048", "pic32cm_gc", "pins_048"),
+        ("pic32cm5112gc00064", "pic32cm_gc", "pins_064"),
+        ("pic32cm5112gc00100", "pic32cm_gc", "pins_100"),
     ] {
+        if feature(name) {
+            let cfgs = PIC32CM_SG_GC.iter().copied().chain([variant, package]).map(ToString::to_string).collect();
+            chosen.push((name.to_string(), cfgs, PIC32CM_SG_GC_TIMERS));
+        }
+    }
+    for (name, cfgs, timers) in [("pic32cm6408pl10048", PIC32CM_PL, PIC32CM_PL_TIMERS), ("pic32cm3204gv00064", PIC32CM_GV, PIC32CM_GV_TIMERS)] {
         if feature(name) {
             chosen.push((name.to_string(), cfgs.iter().map(ToString::to_string).collect(), timers));
         }
@@ -175,7 +189,7 @@ fn main() {
         println!("cargo::rustc-cfg={cfg}");
     }
     // Flash reads that return uncorrectable ECC errors: always on the
-    // PIC32CK (FCW 03433), on the SG00 (04971) with `flash-ecc-hard-fault`.
+    // PIC32CK (FCW 03433), on the SG00 and GC00 (04971) with `flash-ecc-hard-fault`.
     let has = |cfg: &str| cfgs.iter().any(|c| c == cfg);
     println!("cargo::rustc-check-cfg=cfg(flash_ecc_checked)");
     if has("fcw_v1") || (has("fcw_v2") && feature("flash-ecc-hard-fault")) {
