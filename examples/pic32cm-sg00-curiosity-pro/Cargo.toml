@@ -115,6 +115,11 @@ test = false
 bench = false
 
 [[example]]
+name = "usb_recovery"
+test = false
+bench = false
+
+[[example]]
 name = "gpio"
 test = false
 bench = false
