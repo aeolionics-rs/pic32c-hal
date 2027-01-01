@@ -17,6 +17,8 @@
 //! Out of reset the CPU runs from the DFLL48M, open loop (about 48 MHz, not
 //! trimmed to anything: use the crystal for anything timed), through
 //! generator 0; XOSC and PLL0 are off and generators 1 to 11 disabled.
+//! On the SG00 and GC00 it can be tuned to a USB host instead
+//! (`Dfll48m::UsbRecovery`).
 //! OSCCTRL, GCLK, MCLK and FCR have no Secure alias on the SG parts.
 //!
 //! The two chips' PLL0s differ in their outputs: the PIC32CK's output 0 is
@@ -44,6 +46,12 @@ const OSCCTRL_INTFLAG: usize = OSCCTRL + 0x0C;
 const OSCCTRL_STATUS: usize = OSCCTRL + 0x10;
 const OSCCTRL_XOSCCTRLA: usize = OSCCTRL + 0x14;
 const OSCCTRL_XOSCCTRLB: usize = OSCCTRL + 0x18;
+#[cfg(pic32cm_sg_gc)]
+const OSCCTRL_DFLLCTRLB: usize = OSCCTRL + 0x30;
+#[cfg(pic32cm_sg_gc)]
+const OSCCTRL_DFLLMUL: usize = OSCCTRL + 0x3C;
+#[cfg(pic32cm_sg_gc)]
+const OSCCTRL_SYNCBUSY: usize = OSCCTRL + 0x78;
 const OSCCTRL_PLL0CTRL: usize = OSCCTRL + 0x40;
 const OSCCTRL_PLL0FBDIV: usize = OSCCTRL + 0x44;
 const OSCCTRL_PLL0REFDIV: usize = OSCCTRL + 0x48;
@@ -81,6 +89,25 @@ const XOSC_READY: u32 = 1 << 0;
 /// XOSCCTRLA.USBHSDIV 1: the XOSC, undivided, to the USBHS PHY's PLL.
 #[cfg(usb_hs)]
 const XOSC_USBHSDIV1: u32 = 1 << 24;
+/// DFLLCTRLB: closed loop, on USB's start of frame, without the chill cycle
+/// or quick lock.
+#[cfg(pic32cm_sg_gc)]
+const DFLL_USB_RECOVERY: u32 = LOOPEN | 1 << 3 | 1 << 4 | 1 << 5;
+#[cfg(pic32cm_sg_gc)]
+const LOOPEN: u32 = 1 << 0;
+/// DFLLMUL.MUL for USB's 1 kHz start of frame: 48 MHz.
+#[cfg(pic32cm_sg_gc)]
+const DFLL_USB_MUL: u32 = 48_000;
+/// DFLLMUL.STEP: the first tuning step, 4, which table 40-23's note 6
+/// (DS60001916) gives for a 1 kHz reference.
+#[cfg(pic32cm_sg_gc)]
+const DFLL_USB_STEP: u32 = 4 << 16;
+#[cfg(pic32cm_sg_gc)]
+const DFLL_SYNC_CTRLB: u32 = 1 << 2;
+#[cfg(pic32cm_sg_gc)]
+const DFLL_SYNC_MUL: u32 = 1 << 5;
+#[cfg(pic32cm_sg_gc)]
+const STATUS_DFLLLOCK: u32 = 1 << 9;
 const PLL_ENABLE: u32 = 1 << 1;
 const PLL_REFSEL_SHIFT: u32 = 8;
 const PLL_BWSEL_SHIFT: u32 = 11;
@@ -139,6 +166,26 @@ impl Xosc {
 pub enum PllReference {
     Xosc,
     Dfll48m,
+}
+
+/// How the DFLL48M keeps its rate.
+#[cfg(pic32cm_sg_gc)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dfll48m {
+    /// From its factory calibration alone: 45.6 to 49.12 MHz over
+    /// temperature and voltage (DS60001916 table 40-23).
+    #[default]
+    OpenLoop,
+    /// Tuned to the USB host's start of frame (DFLLCTRLB.USBCRM), one a
+    /// millisecond while the bus is active: within 0.25 % of 48 MHz once
+    /// locked ([`dfll48m_locked`]), which is what USB needs, for a USB
+    /// device without a crystal. Without a host it runs as open loop.
+    /// Everything clocked from it moves by up to a few percent as it locks.
+    ///
+    /// The HAL never stops the DFLL48M, so Microchip's erratum 2.9.1
+    /// (DS80001195A: tuning corrupted when it's enabled again) doesn't
+    /// arise, unless the application stops it, by standby or otherwise.
+    UsbRecovery,
 }
 
 /// PLL0: reference / `refdiv` to the phase detector (4 to 48 MHz), times
@@ -202,6 +249,9 @@ impl Generator {
 pub struct Config {
     pub xosc: Option<Xosc>,
     pub pll0: Option<Pll0>,
+    /// How the DFLL48M keeps its rate.
+    #[cfg(pic32cm_sg_gc)]
+    pub dfll48m: Dfll48m,
     pub generators: [Option<Generator>; GENERATORS],
 }
 
@@ -230,6 +280,9 @@ pub enum Error {
     /// The additional regulator the SG00's PLL needs never reported ready.
     #[cfg(pic32cm_sg_gc)]
     RegulatorTimeout,
+    /// The DFLL48M's settings never synchronised.
+    #[cfg(pic32cm_sg_gc)]
+    Dfll48mTimeout,
     /// A generator never synchronised.
     GeneratorTimeout(usize),
 }
@@ -263,7 +316,13 @@ impl Config {
     pub const fn boot() -> Self {
         let mut generators = [None; GENERATORS];
         generators[0] = Some(Generator::new(Source::Dfll48m));
-        Self { xosc: None, pll0: None, generators }
+        Self {
+            xosc: None,
+            pll0: None,
+            #[cfg(pic32cm_sg_gc)]
+            dfll48m: Dfll48m::OpenLoop,
+            generators,
+        }
     }
 
     /// `xosc` (an 8, 12, 16, 20, 24, 40 or 48 MHz crystal or clock: one
@@ -333,6 +392,7 @@ impl Config {
                 fbdiv,
                 outputs: [Some(20), Some(36), Some(30), None, None],
             }),
+            dfll48m: Dfll48m::OpenLoop,
             generators,
         }
     }
@@ -345,7 +405,8 @@ impl Config {
     /// voltage (DS60001916 table 40-23), and every rate here moves with it:
     /// near enough for a UART, not for USB, nor for CAN with other nodes. At
     /// its fastest the CPU runs at 73.7 MHz, 2.3 % over its rating, as
-    /// Microchip's own 72 MHz projects from the DFLL48M do.
+    /// Microchip's own 72 MHz projects from the DFLL48M do. For a USB
+    /// device, set [`Self::dfll48m`] to [`Dfll48m::UsbRecovery`].
     #[cfg(pic32cm_sg_gc)]
     #[must_use]
     pub const fn pll_from_dfll48m() -> Self {
@@ -357,7 +418,8 @@ impl Config {
         config
     }
 
-    /// The rates this configuration gives, after checking it.
+    /// The rates this configuration gives, after checking it: nominal ones,
+    /// from a DFLL48M at 48 MHz.
     ///
     /// # Errors
     ///
@@ -484,6 +546,14 @@ pub fn generator_hz(generator: usize) -> Option<u32> {
     frequencies().and_then(|f| f.generators.get(generator).copied().flatten())
 }
 
+/// Whether the DFLL48M is locked to the USB host's start of frame
+/// ([`Dfll48m::UsbRecovery`]).
+#[cfg(pic32cm_sg_gc)]
+#[must_use]
+pub fn dfll48m_locked() -> bool {
+    read(OSCCTRL_STATUS) & STATUS_DFLLLOCK != 0
+}
+
 fn read(address: usize) -> u32 {
     // SAFETY: a clock controller register, read whole.
     unsafe { read_volatile(address as *const u32) }
@@ -527,6 +597,25 @@ pub fn enable_channel(channel: usize, generator: usize) {
     wait(1_000_000, || read(address) & CHEN != 0);
 }
 
+/// Sets the DFLL48M's loop, with the CPU running from it: open loop unless
+/// there is a start of frame to tune to, so nothing waits for a lock.
+#[cfg(pic32cm_sg_gc)]
+fn set_dfll(mode: Dfll48m) -> Result<(), Error> {
+    let synced = |bit| if wait(1_000_000, || read(OSCCTRL_SYNCBUSY) & bit == 0) { Ok(()) } else { Err(Error::Dfll48mTimeout) };
+    if read(OSCCTRL_DFLLCTRLB) != 0 {
+        write(OSCCTRL_DFLLCTRLB, 0);
+        synced(DFLL_SYNC_CTRLB)?;
+    }
+    if mode == Dfll48m::UsbRecovery {
+        // Writing DFLLMUL puts the tuning back to the factory calibration.
+        write(OSCCTRL_DFLLMUL, DFLL_USB_MUL | DFLL_USB_STEP);
+        synced(DFLL_SYNC_MUL)?;
+        write(OSCCTRL_DFLLCTRLB, DFLL_USB_RECOVERY);
+        synced(DFLL_SYNC_CTRLB)?;
+    }
+    Ok(())
+}
+
 /// Brings `config` up, from whatever the clocks are now.
 ///
 /// # Errors
@@ -548,6 +637,8 @@ pub(crate) unsafe fn init(config: &Config) -> Result<Frequencies, Error> {
         set_generator(0, dfll)?;
     }
     write(FCR_CTRLA, flash_wait_states(DFLL48M_HZ));
+    #[cfg(pic32cm_sg_gc)]
+    set_dfll(config.dfll48m)?;
 
     if let Some(xosc) = config.xosc {
         let control = match xosc {
@@ -683,6 +774,7 @@ mod tests {
         let f = c.frequencies().unwrap();
         assert_eq!(c.pll0.unwrap().reference, PllReference::Dfll48m);
         assert_eq!(f.xosc, None);
+        assert_eq!(c.dfll48m, Dfll48m::OpenLoop);
         assert_eq!(f.pll0_vco, Some(1_440_000_000));
         assert_eq!(f.generators, Config::pll_from_xosc(Xosc::Crystal(12_000_000)).frequencies().unwrap().generators);
     }

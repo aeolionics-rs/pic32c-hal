@@ -18,7 +18,8 @@
 //! `USB_SOF`, `USB_TRCPT0` and `USB_TRCPT1` on the PIC32CK;
 //! `USB_EORSMDNRSM`, `USB_SOFHSOF`, `USB_TRCPT00` and `USB_TRCPT10` on the
 //! SG00), and a generic clock generator at 48 MHz (crystal-derived, for
-//! USB's ±0.25 %), which it feeds the controller from (GCLK channel 46 on
+//! USB's ±0.25 %, or on the SG00 from the DFLL48M tuned to the host,
+//! `clocks::Dfll48m::UsbRecovery`), which it feeds the controller from (GCLK channel 46 on
 //! the PIC32CK, 38 on the SG00). The PIC32CK's bus clocks are on at reset;
 //! on the SG00 the driver turns them on. The driver
 //! takes its pins, D+ and D- (PD04 and PD03 on the PIC32CK, PD03 and PD02

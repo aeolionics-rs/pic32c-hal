@@ -469,14 +469,17 @@ The plan is to publish to crates.io once these have stabilized.
   Only the 48-pin chip has run on a board; the others build.
   `clocks::Config::pll_from_dfll48m` runs it at 72 MHz without a crystal,
   from the DFLL48M, open loop: too loose for USB, or for CAN with other
-  nodes.
+  nodes. With `clocks::Dfll48m::UsbRecovery` the DFLL48M is tuned to the
+  USB host's start of frame, for a USB device without a crystal.
 - `examples/pic32cm-gc00-curiosity-nano`: board support for the GC00
   Curiosity Nano + Touch (EV23Z30A; VCOM on SERCOM2 PC04/PD06, LED0 PD07,
   SW0 PC03, no main crystal). Feature `hard-fault` is the SG00 board's.
   Examples `blink`, `uart_echo`, `watchdog`, `gpio`, `exti`, `rtc`, `adc`,
   `dma`, `uart_dma`, `uart_ring`, `spi` (in loopback, SERCOM5 on
   PB03-PB05), `can_loopback` (internal), `flash`, `flash_async` and
-  `flash_ecc` (`--features hard-fault`); `open_drain` and `nmi` (PD01
+  `flash_ecc` (`--features hard-fault`); `usb_echo` (CDC-ACM on the target
+  USB-C, its clock recovered from the host; `tools/host/cdc_echo_test.py`
+  drives it); `open_drain` and `nmi` (PD01
   jumpered to PD00) and `i2c` (sensors on those pins). Build with `cargo
   build --release -p pic32cm-gc00-curiosity-nano --target
   thumbv8m.base-none-eabi --example blink`. Microchip's GC00 pack has no
@@ -715,8 +718,6 @@ PIC32CM PL10:
 
 PIC32CM GC00:
 
-- The DFLL48M locked to the 32.768 kHz crystal or to USB's start of frame,
-  for boards without a main crystal: USB needs it.
 - `usb` hasn't run on a GC00: the Curiosity Nano (revision 1) has D+ and D-
   crossed between its target USB-C and the chip (sheet 2 of its schematic),
   so a host sees a low-speed device it can't address.
