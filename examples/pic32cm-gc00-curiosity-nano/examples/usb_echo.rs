@@ -8,6 +8,9 @@
 //! clock, generator 3, comes through PLL0 from the DFLL48M tuned to the
 //! host's start of frame (`Dfll48m::UsbRecovery`).
 //!
+//! The board crosses D+ and D- (see the board crate's docs), so this needs a
+//! USB cable with its data wires swapped.
+//!
 //! Progress goes out over the virtual COM port, and every 10 s whether the
 //! DFLL48M is locked, its tuning, and its rate against the 32.768 kHz
 //! crystal; `tools/host/cdc_echo_test.py` drives the echo.
