@@ -51,7 +51,7 @@ use critical_section::{CriticalSection, Mutex};
 use embassy_time_driver::{Driver, TICK_HZ};
 use embassy_time_queue_utils::Queue;
 
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 mod hw {
     //! A TCC on the PIC32CK (DS60001795 chapter 48): TCC0 to TCC3 count 32
     //! bits, TCC4 to TCC7 16. Their registers are laid out alike. The
@@ -123,19 +123,19 @@ mod hw {
     timer!(0x4500_E000, 32, 16, TCC7_OTHER, TCC7_MC0, TCC7_MC1);
     // The SG00's, with their GCLK channels from the ATDF (TCC0 and TCC1
     // share one).
-    #[cfg(all(pic32cm_sg, time_driver = "tcc0"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc0"))]
     timer!(0x4481_0000, 25, 16, TCC0_DFS, TCC0_MC0, TCC0_MC1);
-    #[cfg(all(pic32cm_sg, time_driver = "tcc1"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc1"))]
     timer!(0x4481_2000, 25, 16, TCC1_DFS, TCC1_MC0, TCC1_MC1);
-    #[cfg(all(pic32cm_sg, time_driver = "tcc2"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc2"))]
     timer!(0x4481_4000, 26, 16, TCC2_DFS, TCC2_MC0, TCC2_MC1);
-    #[cfg(all(pic32cm_sg, time_driver = "tcc3"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc3"))]
     timer!(0x4481_6000, 27, 16, TCC3_DFS, TCC3_MC0, TCC3_MC1);
-    #[cfg(all(pic32cm_sg, time_driver = "tcc4"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc4"))]
     timer!(0x4482_4000, 30, 16, TCC4_DFS, TCC4_MC0, TCC4_MC1);
-    #[cfg(all(pic32cm_sg, time_driver = "tcc5"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc5"))]
     timer!(0x4482_6000, 31, 16, TCC5_DFS, TCC5_MC0, TCC5_MC1);
-    #[cfg(all(pic32cm_sg, time_driver = "tcc6"))]
+    #[cfg(all(pic32cm_sg_gc, time_driver = "tcc6"))]
     timer!(0x4482_8000, 32, 16, TCC6_DFS, TCC6_MC0, TCC6_MC1);
 
     const CTRLA: usize = BASE;

@@ -47,23 +47,23 @@ use crate::interrupt::{Interrupt, InterruptExt};
 const USB_HZ: u32 = 48_000_000;
 #[cfg(pic32ck)]
 const GCLK_CHANNEL: usize = 46;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const GCLK_CHANNEL: usize = 38;
 use crate::{Peri, peripherals};
 
 /// The controller's registers.
 #[cfg(pic32ck)]
 const BASE: usize = 0x4502_A000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const BASE: usize = 0x4483_2000;
 
 /// MCLK's CLKMSK1: the controller's AHB (bit 22) and APB (bit 23) clocks on
 /// the SG00. Its data sheet gives every mask a reset value of 0; on the
 /// bench they read all on once the boot ROM has run, but the driver turns
 /// these on rather than count on that.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const MCLK_CLKMSK1: usize = 0x4400_A040;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const MCLK_USB: u32 = 0b11 << 22;
 
 /// The controller's pins, D+ and D-.
@@ -71,9 +71,9 @@ const MCLK_USB: u32 = 0b11 << 22;
 type DpPin = peripherals::PD04;
 #[cfg(pic32ck)]
 type DmPin = peripherals::PD03;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type DpPin = peripherals::PD03;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type DmPin = peripherals::PD02;
 
 /// Its four vectors: the device events (reset, suspend, resume, ...), SOF,
@@ -86,17 +86,17 @@ type Sof = typelevel::USB_SOF;
 type Transfer0 = typelevel::USB_TRCPT0;
 #[cfg(pic32ck)]
 type Transfer1 = typelevel::USB_TRCPT1;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type Events = typelevel::USB_EORSMDNRSM;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type Sof = typelevel::USB_SOFHSOF;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type Transfer0 = typelevel::USB_TRCPT00;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type Transfer1 = typelevel::USB_TRCPT10;
 #[cfg(pic32ck)]
 const LINES: [Interrupt; 4] = [Interrupt::USB_OTHER, Interrupt::USB_SOF, Interrupt::USB_TRCPT0, Interrupt::USB_TRCPT1];
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const LINES: [Interrupt; 4] = [Interrupt::USB_EORSMDNRSM, Interrupt::USB_SOFHSOF, Interrupt::USB_TRCPT00, Interrupt::USB_TRCPT10];
 const CTRLA: usize = 0x00;
 const SYNCBUSY: usize = 0x02;
@@ -420,7 +420,7 @@ impl<'d> Driver<'d> {
     ) -> Self {
         let hz = crate::clocks::generator_hz(generator);
         assert!(hz == Some(USB_HZ), "USB needs 48 MHz; generator {generator} runs at {hz:?} Hz");
-        #[cfg(pic32cm_sg)]
+        #[cfg(pic32cm_sg_gc)]
         critical_section::with(|_| {
             // SAFETY: MCLK's CLKMSK1, a read-modify-write of the USB bits.
             unsafe { write_volatile(MCLK_CLKMSK1 as *mut u32, read_volatile(MCLK_CLKMSK1 as *const u32) | MCLK_USB) };

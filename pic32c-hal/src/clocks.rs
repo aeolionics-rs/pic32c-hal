@@ -37,7 +37,7 @@ use critical_section::Mutex;
 
 #[cfg(pic32ck)]
 const OSCCTRL: usize = 0x4400_C000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const OSCCTRL: usize = 0x4400_6000;
 const OSCCTRL_INTFLAG: usize = OSCCTRL + 0x0C;
 const OSCCTRL_STATUS: usize = OSCCTRL + 0x10;
@@ -51,7 +51,7 @@ const OSCCTRL_PLL0POSTDIVB: usize = OSCCTRL + 0x50;
 
 #[cfg(pic32ck)]
 const GCLK: usize = 0x4401_0000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const GCLK: usize = 0x4400_8000;
 const GCLK_SYNCBUSY: usize = GCLK + 0x04;
 const GCLK_GENCTRL: usize = GCLK + 0x20;
@@ -60,13 +60,13 @@ const GCLK_PCHCTRL: usize = GCLK + 0x80;
 const FCR_CTRLA: usize = 0x4400_2000;
 
 /// SUPC: the additional regulator the SG00's PLL needs.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const SUPC_STATUS: usize = 0x4500_200C;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const SUPC_VREGCTRL: usize = 0x4500_201C;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const VREGCTRL_AVREGEN: u32 = 1 << 16;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const STATUS_ADDVREGRDY0: u32 = 1 << 8;
 
 const XOSC_ENABLE: u32 = 1 << 1;
@@ -104,7 +104,7 @@ pub const GENERATORS: usize = 12;
 pub const CPU_MAX_HZ: u32 = 120_000_000;
 /// The CPU's highest rate (DS60001921 table 48-41's 72 MHz with two wait
 /// states).
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 pub const CPU_MAX_HZ: u32 = 72_000_000;
 /// PLL0's integer outputs: the first one's number (1 on the PIC32CK, whose
 /// output 0 is the fractional one; 0 on the SG00). [`Pll0::outputs`] and
@@ -112,7 +112,7 @@ pub const CPU_MAX_HZ: u32 = 72_000_000;
 #[cfg(pic32ck)]
 pub const PLL_OUTPUTS: u8 = 1;
 /// See the PIC32CK's.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 pub const PLL_OUTPUTS: u8 = 0;
 
 /// The crystal oscillator's input.
@@ -227,7 +227,7 @@ pub enum Error {
     /// PLL0 never locked.
     PllTimeout,
     /// The additional regulator the SG00's PLL needs never reported ready.
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
     RegulatorTimeout,
     /// A generator never synchronised.
     GeneratorTimeout(usize),
@@ -315,7 +315,7 @@ impl Config {
     ///
     /// If `xosc`'s rate doesn't divide 1,440 MHz, or is outside 4 to 48 MHz
     /// (at compile time, in a `const`).
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
     #[must_use]
     pub const fn pll_from_xosc(xosc: Xosc) -> Self {
         let (refdiv, fbdiv) = pll_dividers(xosc, 1_440_000_000);
@@ -334,6 +334,26 @@ impl Config {
             }),
             generators,
         }
+    }
+
+    /// The DFLL48M through PLL0 to a 1,440 MHz VCO, for a board without a main
+    /// crystal: [`Self::pll_from_xosc`]'s generators at the same nominal
+    /// rates (72 MHz CPU, 40 MHz on 2, 48 MHz on 3, 16 MHz on 4).
+    ///
+    /// The DFLL48M runs open loop, 45.6 to 49.12 MHz over temperature and
+    /// voltage (DS60001916 table 40-23), and every rate here moves with it:
+    /// near enough for a UART, not for USB, nor for CAN with other nodes. At
+    /// its fastest the CPU runs at 73.7 MHz, 2.3 % over its rating, as
+    /// Microchip's own 72 MHz projects from the DFLL48M do.
+    #[cfg(pic32cm_sg_gc)]
+    #[must_use]
+    pub const fn pll_from_dfll48m() -> Self {
+        let mut config = Self::pll_from_xosc(Xosc::External(DFLL48M_HZ));
+        config.xosc = None;
+        if let Some(pll) = &mut config.pll0 {
+            pll.reference = PllReference::Dfll48m;
+        }
+        config
     }
 
     /// The rates this configuration gives, after checking it.
@@ -429,7 +449,7 @@ fn flash_wait_states(cpu_hz: u32) -> u32 {
 
 /// Flash wait states (FCR.CTRLA, AUTOWS off) for a CPU rate: one per 24 MHz
 /// over the first (DS60001921 table 48-41), no address wait state.
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 fn flash_wait_states(cpu_hz: u32) -> u32 {
     (cpu_hz.saturating_sub(1) / 24_000_000) << FCR_FWS_SHIFT
 }
@@ -549,7 +569,7 @@ pub(crate) unsafe fn init(config: &Config) -> Result<Frequencies, Error> {
     if let Some(pll) = config.pll0 {
         // The SG00's PLL runs from the additional regulator (as Zephyr's
         // clock driver for the part does it).
-        #[cfg(pic32cm_sg)]
+        #[cfg(pic32cm_sg_gc)]
         {
             write(SUPC_VREGCTRL, read(SUPC_VREGCTRL) | VREGCTRL_AVREGEN);
             if !wait(1_000_000, || read(SUPC_STATUS) & STATUS_ADDVREGRDY0 != 0) {
@@ -589,7 +609,7 @@ pub(crate) unsafe fn init(config: &Config) -> Result<Frequencies, Error> {
         // The SG00's POSTDIVB has output 4 alone.
         #[cfg(pic32ck)]
         write(OSCCTRL_PLL0POSTDIVB, bytes[4] | (bytes[5] << 8));
-        #[cfg(pic32cm_sg)]
+        #[cfg(pic32cm_sg_gc)]
         write(OSCCTRL_PLL0POSTDIVB, bytes[4]);
         write(OSCCTRL_INTFLAG, PLL_LOCK);
         write(OSCCTRL_PLL0CTRL, control | PLL_ENABLE);
@@ -629,7 +649,7 @@ mod tests {
         assert!(!usbhs_reference(48_000_000));
     }
 
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
     #[test]
     fn the_sg00_crystal_preset() {
         let c = Config::pll_from_xosc(Xosc::Crystal(12_000_000));
@@ -655,7 +675,18 @@ mod tests {
         assert_eq!(c.frequencies(), Err(Error::GeneratorSource(0)));
     }
 
-    #[cfg(pic32cm_sg)]
+    #[cfg(pic32cm_sg_gc)]
+    #[test]
+    fn the_dfll48m_preset() {
+        let c = Config::pll_from_dfll48m();
+        let f = c.frequencies().unwrap();
+        assert_eq!(c.pll0.unwrap().reference, PllReference::Dfll48m);
+        assert_eq!(f.xosc, None);
+        assert_eq!(f.pll0_vco, Some(1_440_000_000));
+        assert_eq!(f.generators, Config::pll_from_xosc(Xosc::Crystal(12_000_000)).frequencies().unwrap().generators);
+    }
+
+    #[cfg(pic32cm_sg_gc)]
     #[test]
     fn sg00_wait_states() {
         assert_eq!(flash_wait_states(24_000_000), 0);

@@ -68,12 +68,12 @@
 
 // build.rs turns the chip feature into its family's cfg, and stops the
 // build for two.
-#[cfg(not(any(pic32ck, pic32cm_pl, pic32cm_sg, pic32cm_gv)))]
+#[cfg(not(any(pic32ck, pic32cm_pl, pic32cm_sg_gc, pic32cm_gv)))]
 compile_error!("choose the chip: one device feature, such as `pic32ck2051sg01144` or `pic32cm6408pl10048` (pic32c-hal's Cargo.toml lists them)");
 
 #[cfg_attr(pic32ck, path = "chip/pic32ck.rs")]
 #[cfg_attr(pic32cm_pl, path = "chip/pic32cm6408pl10048.rs")]
-#[cfg_attr(pic32cm_sg, path = "chip/pic32cm5112sg00100.rs")]
+#[cfg_attr(pic32cm_sg_gc, path = "chip/pic32cm_sg_gc.rs")]
 #[cfg_attr(pic32cm_gv, path = "chip/pic32cm3204gv00064.rs")]
 #[allow(clippy::missing_safety_doc, clippy::expl_impl_clone_on_copy, reason = "in code embassy-hal-internal's macros generate")]
 mod chip;
@@ -83,13 +83,13 @@ mod chip;
 #[cfg_attr(adc_u2204, path = "adc_u2204.rs")]
 #[cfg(any(adc_msh, adc_06272, adc_u2204))]
 pub mod adc;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 mod boot;
 #[cfg(cmcc)]
 pub mod cache;
 #[cfg(all(feature = "can-hal", mcan))]
 pub mod can;
-#[cfg_attr(any(pic32ck, pic32cm_sg), path = "clocks.rs")]
+#[cfg_attr(any(pic32ck, pic32cm_sg_gc), path = "clocks.rs")]
 #[cfg_attr(pic32cm_pl, path = "clocks_pl.rs")]
 #[cfg_attr(pic32cm_gv, path = "clocks_gv.rs")]
 pub mod clocks;
@@ -237,7 +237,7 @@ impl Default for Config {
     }
 }
 
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 impl Default for Config {
     /// The clocks as they come out of reset, plus generator 4 at 16 MHz
     /// (the DFLL48M / 3) for the time driver, as on the PIC32CK.

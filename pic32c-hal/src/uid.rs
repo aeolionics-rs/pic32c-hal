@@ -10,7 +10,7 @@
 use core::ptr::read_volatile;
 
 /// The unique ID's place in the CAL OTP page (table 11-7).
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const UNIQUE_ID: usize = 0x0A00_71E0;
 
 /// The PL10's serial number: SERNUM0 to SERNUM3, a word each, 8 bytes
@@ -35,7 +35,7 @@ const SERNUM: [usize; 4] = [0x0080_A00C, 0x0080_A040, 0x0080_A044, 0x0080_A048];
 #[must_use]
 pub fn unique_id() -> [u8; 16] {
     let mut id = [0; 16];
-    #[cfg(any(pic32ck, pic32cm_sg))]
+    #[cfg(any(pic32ck, pic32cm_sg_gc))]
     for (i, byte) in id.iter_mut().enumerate() {
         // SAFETY: the CAL OTP page, always readable.
         *byte = unsafe { read_volatile((UNIQUE_ID + i) as *const u8) };

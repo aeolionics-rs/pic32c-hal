@@ -46,7 +46,7 @@ use crate::{Peri, interrupt, peripherals};
 
 #[cfg(pic32ck)]
 const RTC: usize = 0x4401_8000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const RTC: usize = 0x4500_6000;
 #[cfg(pic32cm_pl)]
 const RTC: usize = 0x4000_2400;
@@ -115,16 +115,16 @@ const GCLK_RTC: usize = 0x02;
 
 #[cfg(pic32ck)]
 const OSC32KCTRL: usize = 0x4400_E000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const OSC32KCTRL: usize = 0x4500_8000;
 #[cfg(pic32cm_pl)]
 const OSC32KCTRL: usize = 0x4000_1400;
 // The GV00 has no OSC32KCTRL: its crystal is SYSCTRL's (`clocks`), so the
 // constants from here to the RTC's MCLK mask aren't its.
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const OSC_STATUS: usize = OSC32KCTRL + 0x0C;
 /// CLKSELCTRL on the PIC32CK and the SG00, RTCCTRL on the PL10.
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const CLKSELCTRL: usize = OSC32KCTRL + 0x10;
 #[cfg(pic32cm_pl)]
 const OSC_STATUS: usize = OSC32KCTRL + 0x14;
@@ -147,26 +147,26 @@ const XOSC_XTALEN: u32 = 1 << 2;
 const XOSC_ONDEMAND: u32 = 1 << 7;
 #[cfg(not(rtc_v0))]
 const XOSC_STARTUP_SHIFT: u32 = 8;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const XOSC_STARTUP_MAX: u8 = 10;
 #[cfg(pic32cm_pl)]
 const XOSC_STARTUP_MAX: u8 = 3;
 #[cfg(not(rtc_v0))]
 const XOSC_STARTUP_MASK: u32 = 0xF << XOSC_STARTUP_SHIFT;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const XOSC_CGM_SHIFT: u32 = 18;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const XOSC_CGM_MASK: u32 = 0xF << XOSC_CGM_SHIFT;
 /// None on the PL10.
 #[cfg(pic32cm_pl)]
 const XOSC_CGM_MASK: u32 = 0;
 /// RTCSEL: the 1.024 kHz outputs (the ultra-low-power oscillator's, or on
 /// the PL10 OSC32K's; the crystal's).
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const RTCSEL_MASK: u32 = 0b11;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const RTCSEL_ULP1K: u32 = 1;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const RTCSEL_XOSC1K: u32 = 3;
 #[cfg(pic32cm_pl)]
 const RTCSEL_MASK: u32 = 0b111;
@@ -179,11 +179,11 @@ const RTCSEL_XOSC1K: u32 = 4;
 /// CLKMSK0 bit 12 (index 12) on the SG00, APBAMASK bit 9 on the PL10.
 #[cfg(pic32ck)]
 const MCLK_CLKMSK: usize = 0x4401_2040;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const MCLK_CLKMSK: usize = 0x4400_A03C;
 #[cfg(pic32cm_pl)]
 const MCLK_CLKMSK: usize = 0x4000_0814;
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const MCLK_RTC: u32 = 1 << 12;
 #[cfg(pic32cm_pl)]
 const MCLK_RTC: u32 = 1 << 9;
@@ -191,13 +191,13 @@ const MCLK_RTC: u32 = 1 << 9;
 /// The alarm's interrupt line.
 #[cfg(any(pic32ck, pic32cm_pl, pic32cm_gv))]
 type Line = interrupt::typelevel::RTC;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 type Line = interrupt::typelevel::RTC_CMP0;
 
 /// Polls of XOSC32KRDY (none on the GV00: `clocks` starts its crystal): a few seconds at the chip's top speed, longer than
 /// any crystal's start-up (the PL10's longest CSUT is 2 s; its 24 MHz
 /// M0+ polls far slower than the others).
-#[cfg(any(pic32ck, pic32cm_sg))]
+#[cfg(any(pic32ck, pic32cm_sg_gc))]
 const XOSC_POLLS: u32 = 200_000_000;
 #[cfg(pic32cm_pl)]
 const XOSC_POLLS: u32 = 8_000_000;
@@ -617,7 +617,7 @@ fn start_crystal(startup: u8, gain: u8) -> Result<(), ConfigError> {
     let xosc = xosc & !(XOSC_STARTUP_MASK | XOSC_CGM_MASK | XOSC_ONDEMAND | XOSC_ENABLE);
     write32(XOSC32K, xosc);
     while read32(OSC_STATUS) & XOSC32KRDY != 0 {}
-    #[cfg(any(pic32ck, pic32cm_sg))]
+    #[cfg(any(pic32ck, pic32cm_sg_gc))]
     let fields = (u32::from(startup.min(XOSC_STARTUP_MAX)) << XOSC_STARTUP_SHIFT) | (u32::from(gain.min(15)) << XOSC_CGM_SHIFT);
     #[cfg(pic32cm_pl)]
     let fields = {

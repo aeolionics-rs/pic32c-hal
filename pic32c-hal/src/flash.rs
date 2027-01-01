@@ -320,7 +320,7 @@ const ERRORS: u32 = 0x317E;
 
 #[cfg(pic32ck)]
 const SRAM: core::ops::Range<usize> = 0x2000_0000..0x2008_0000;
-#[cfg(pic32cm_sg)]
+#[cfg(pic32cm_sg_gc)]
 const SRAM: core::ops::Range<usize> = 0x2000_0000..0x2002_0000;
 
 /// NVMOP values (bits 3:0 of CTRLA on the PIC32CK, of CTRLOP on the SG00).

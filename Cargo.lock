@@ -1386,6 +1386,7 @@ dependencies = [
  "hmac",
  "pic32ck-gc01-pac",
  "pic32ck-sg01-pac",
+ "pic32cm-gc00-pac",
  "pic32cm-gv00-pac",
  "pic32cm-pl10-pac",
  "pic32cm-sg00-pac",
