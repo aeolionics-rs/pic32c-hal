@@ -99,6 +99,11 @@ name = "can_loopback"
 test = false
 bench = false
 
+[[example]]
+name = "usb_echo"
+test = false
+bench = false
+
 [features]
 # Hard faults reported on the virtual COM port. It builds the HAL with
 # `flash-ecc-hard-fault`, so flash reads return ECC errors, and the crate
@@ -121,6 +126,7 @@ can-hal = { version = "0.5", git = "https://github.com/aeolionics-rs/can-hal-rs"
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-futures = "0.1.2"
 embedded-hal = "1.0.0"
+embassy-usb = "0.7.0"
 # The bench programs' I2C sensors, on embedded-hal-async.
 # bme280's blocking driver: its async one needs nightly Rust.
 bme280 = "0.5.1"
@@ -129,7 +135,7 @@ embedded-storage = "0.3.2"
 embedded-storage-async = "0.4.2"
 panic-halt = "1.0.0"
 # The HAL again, with the features the examples use beyond the library's.
-pic32c-hal = { path = "../../pic32c-hal", features = ["can-hal", "embassy-time", "exti"] }
+pic32c-hal = { path = "../../pic32c-hal", features = ["can-hal", "embassy-time", "exti", "usb"] }
 static_cell = "2.1.1"
 
 [lints]
