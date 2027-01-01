@@ -44,32 +44,44 @@
 //! An async operation dropped part way finishes before the drop returns (a
 //! row write reads its data from the caller's buffer while it runs).
 //!
-//! # Resets during a write
+//! # Resets during an erase or a write
 //!
-//! On the SG00 a reset while a flash word is being written can hang the
-//! chip: nothing runs after it, and neither the reset pin nor a watchdog
-//! ends it, only turning the power off and on. On the bench (one PIC32CM
-//! SG00 Curiosity Pro, silicon A0) 47 of about 5,380 resets that landed
-//! among the writes to a page did so, whether they came from the reset pin,
-//! `SYSRESETREQ` or the watchdog, with `PREPG` or without; none of about
-//! 4,700 that cut a page erase did. A PIC32CM GC00 (silicon A0), which has
-//! the same flash controller, did it too, 3 times in about 2,300 resets by
-//! `SYSRESETREQ` during writes and erases. Microchip's errata (DS80001141A)
-//! don't list it. The data sheet's table 31-2 has only a power-on reset, or
-//! leaving backup sleep, reset the flash panel's controller, which may be
-//! why. The PIC32CK hasn't been tested. So:
+//! A reset doesn't wait for the operation under way. It can leave the word
+//! being written corrupt, or the page being erased only partly erased
+//! (DS60001921 table 33-1, which has software verify the result after
+//! one). So reset from software with
+//! [`reset::system_reset`](crate::reset::system_reset), which waits for the
+//! operation to end, in panic and fault handlers too. It waits for one
+//! operation, not for the rest of a longer [`write`](NorFlash::write) or
+//! [`erase`](NorFlash::erase): data that must be whole still needs a
+//! checksum or a marker written last.
 //!
-//! - Reset from software with
-//!   [`reset::system_reset`](crate::reset::system_reset), which waits for
-//!   the operation under way, in panic and fault handlers too. None of 6,000
-//!   such resets hung the SG00, about 3,000 of them asked for within 0.2 ms
-//!   of starting a word's write, nor did 2,000 the GC00.
-//! - Keep the watchdog from running out during a write: feed it before each
-//!   one, and split long ones. A 1 KiB row takes about 8 ms, and a 4 KiB
-//!   page about 32 ms, more by flash words.
-//! - The driver can't hold off the reset pin, a debugger's reset or a
-//!   brown-out (not tested). A board that must recover by itself needs
-//!   something that can cut the chip's power.
+//! Resets that don't come from the program can't be held off: the reset
+//! pin, a debugger's, a brown-out. Keep the watchdog from running out during
+//! a write: feed it before each one, and split long ones. On the SG00 a
+//! 1 KiB row takes about 8 ms, and a 4 KiB page about 32 ms, more by flash
+//! words.
+//!
+//! ## Possible erratum: PIC32CM SG00 and GC00
+//!
+//! On these two a reset during a word's write can also hang the chip:
+//! nothing runs after it, and neither the reset pin nor a watchdog ends it,
+//! only turning the power off and on. Microchip's errata (DS80001141A for
+//! the SG00) don't list it. Seen on one board of each, both silicon A0:
+//!
+//! - SG00: 47 of about 5,380 resets that landed among the writes to a page,
+//!   from the reset pin, `SYSRESETREQ` and the watchdog, with `PREPG` or
+//!   without. None of about 4,700 that landed in a page erase.
+//! - GC00 (not a chip this HAL supports yet): 3 of about 2,300 by
+//!   `SYSRESETREQ`, in writes and erases.
+//! - With [`reset::system_reset`](crate::reset::system_reset), none of 6,000
+//!   on the SG00 and 2,000 on the GC00, half of them asked for just after a
+//!   word's write began.
+//!
+//! The data sheet's table 31-2 has only a power-on reset, or leaving backup
+//! sleep, reset the flash panel's controller, which may be why. A board with
+//! either chip that must recover by itself needs something that can cut the
+//! chip's power.
 //!
 //! PFM write protection (PWP) is the application's to set; it is off after
 //! power-on. On the SG00 other resets clear only its lock (seen on the

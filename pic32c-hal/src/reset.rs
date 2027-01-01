@@ -4,12 +4,12 @@
 
 //! Resetting the chip from software, clear of any flash operation.
 //!
-//! On the PIC32CM SG00 a reset that lands while a flash word is being
-//! written can hang the chip until its power is cycled: see [the flash
-//! driver's docs](crate::flash#resets-during-a-write). A program that
-//! erases or writes flash should reset with [`system_reset`], in its panic
-//! and fault handlers too, and not with cortex-m's `SCB::sys_reset`, which
-//! doesn't wait.
+//! A reset during a flash erase or write can leave the word half written or
+//! the page half erased. A program that erases or writes flash should reset
+//! with [`system_reset`], in its panic and fault handlers too, and not with
+//! cortex-m's `SCB::sys_reset`, which doesn't wait. On the PIC32CM SG00 such
+//! a reset can also hang the chip: see [the flash driver's
+//! docs](crate::flash#possible-erratum-pic32cm-sg00-and-gc00).
 
 /// Waits for a flash erase or write under way to end, with interrupts masked
 /// so that none starts another, then resets the chip (`SYSRESETREQ`).
