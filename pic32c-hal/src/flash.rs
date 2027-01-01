@@ -76,7 +76,11 @@
 //!   `SYSRESETREQ`, in writes and erases.
 //! - With [`reset::system_reset`](crate::reset::system_reset), none of 6,000
 //!   on the SG00 and 2,000 on the GC00, half of them asked for just after a
-//!   word's write began.
+//!   word's write began. On these chips a program in flash stalls until the
+//!   operation ends, as PFM is one panel, so that may be what held the reset
+//!   back in those runs, and not the check of `STATUS.BUSY`. The check is for
+//!   code that runs meanwhile: from SRAM or a cache, or on the PIC32CK from
+//!   the other panel. The plain `SYSRESETREQ`s above came from SRAM.
 //!
 //! The data sheet's table 31-2 has only a power-on reset, or leaving backup
 //! sleep, reset the flash panel's controller, which may be why. A board with
