@@ -11,7 +11,7 @@
 //! pin multiplexing table: mostly the pin's number modulo 16, but not
 //! always), and [`ExtiInput::new`] takes the pin and its line. [`Nmi`]
 //! drives the NMI, on its pin ([`NmiPin`]): PD02 on the PIC32CK, PD00 on the
-//! SG00, any of PA01, PA07 and PA30 on the PL10, PA08 on the GV00.
+//! SG00 and the GC00, any of PA01, PA07 and PA30 on the PL10, PA08 on the GV00.
 //!
 //! Edges are detected asynchronously and levels without the filter, so the
 //! EIC needs no clock. Its sense settings can only change while it's

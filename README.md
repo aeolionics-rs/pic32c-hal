@@ -7,8 +7,8 @@ pic32c-hal
 [![no_std](https://img.shields.io/badge/no__std-yes-green.svg)](https://docs.rust-embedded.org/book/intro/no-std.html)
 
 Rust drivers for Microchip's PIC32C Arm microcontrollers, starting with the
-PIC32CK SG/GC (Cortex-M33), the PIC32CM SG00 (Cortex-M23) and the
-PIC32CM PL10 and GV00 (Cortex-M0+).
+PIC32CK SG/GC (Cortex-M33), the PIC32CM SG00 and GC00
+(Cortex-M23) and the PIC32CM PL10 and GV00 (Cortex-M0+).
 We don't know of any other Rust HAL that covers the PIC32C parts at this time.
 
 This repo is under active development with dependencies on as yet unreleased
@@ -459,6 +459,43 @@ The plan is to publish to crates.io once these have stabilized.
   unread with no overflow, the same through a `BufferedUart`'s 256-byte
   rings, and the controls without flow control losing bytes. `nmi` does
   not pass: see the to-do list.
+- `pac/pic32cm-gc00-pac`: the PIC32CM5112GC00100's PAC, from the
+  PIC32CM-GC00_DFP 1.0.27 SVD, made as the SG00's is.
+- PIC32CM GC00 (Cortex-M23, features `pic32cm5112gc00048`, `-gc00064` and
+  `-gc00100`, target `thumbv8m.base-none-eabi`): the SG00 without its HSM,
+  PUF, TrustRAM and TrustZone. Every peripheral the HAL drives is the same
+  IP at the same address, so the two share their chip file and drivers, and
+  each package has its own pins file (`src/chip/pic32cm_sg_gc_pins_*.rs`).
+  Only the 48-pin chip has run on a board; the others build.
+  `clocks::Config::pll_from_dfll48m` runs it at 72 MHz without a crystal,
+  from the DFLL48M, open loop: too loose for USB, or for CAN with other
+  nodes.
+- `examples/pic32cm-gc00-curiosity-nano`: board support for the GC00
+  Curiosity Nano + Touch (EV23Z30A; VCOM on SERCOM2 PC04/PD06, LED0 PD07,
+  SW0 PC03, no main crystal). Feature `hard-fault` is the SG00 board's.
+  Examples `blink`, `uart_echo`, `watchdog`, `gpio`, `exti`, `rtc`, `adc`,
+  `dma`, `uart_dma`, `uart_ring`, `spi` (in loopback, SERCOM5 on
+  PB03-PB05), `can_loopback` (internal), `flash`, `flash_async` and
+  `flash_ecc` (`--features hard-fault`); `open_drain` and `nmi` (PD01
+  jumpered to PD00) and `i2c` (sensors on those pins). Build with `cargo
+  build --release -p pic32cm-gc00-curiosity-nano --target
+  thumbv8m.base-none-eabi --example blink`. Microchip's GC00 pack has no
+  flash algorithms, so load with pyOCD and the SG00's, by sector, never a
+  chip erase. The boot flash's 8 bytes (section `.bfm`) go in on their own:
+  `arm-none-eabi-objcopy -O binary -R .bfm blink blink.pfm.bin`,
+  `arm-none-eabi-objcopy -O binary -j .bfm blink blink.bfm.bin`, then for
+  each `pyocd load --pack Microchip.PIC32CM-SG00_DFP.1.2.83.atpack -t
+  pic32cm5112sg00100 -e sector --format bin -a ADDRESS FILE`, at
+  0x0C000000 for the first and 0x08000000 for the second.
+  The flash programs wait 5 s before their first erase, clear of pyOCD's
+  own resets after a load: a reset as an erase or write starts can hang the
+  chip until its power is cycled, so don't reset one before it reports.
+  Passed on the board: `uart_echo` (20,000 bytes intact at 115,200 baud),
+  `watchdog`, `gpio`, `exti` (woken 23-24 µs after the flip, 100 edges with
+  none missed), `rtc` (the DFLL48M 2,200 ppm off against the crystal),
+  `adc` (the bandgap at 1,481 counts, AVDD 3,318 mV), `dma` (16 KiB of
+  words at 53 MB/s), `uart_dma`, `uart_ring` (50,000 bytes), `spi` (to
+  12 MHz) and `can_loopback` (every classic and FD frame).
 - `pac/pic32cm-gv00-pac`: the PIC32CM3204GV00064's PAC, from the
   PIC32CM-GV_DFP 1.3.47 SVD (svd2rust 0.37.1 and form). The SVD has no
   PTC, so neither has the PAC.
@@ -669,6 +706,13 @@ PIC32CM PL10:
   run).
 - Stack overflow runs silently into `.bss` on the 8 KB part: flip-link or
   stack painting in the board crate.
+
+PIC32CM GC00:
+
+- The DFLL48M locked to the 32.768 kHz crystal or to USB's start of frame,
+  for boards without a main crystal: USB needs it.
+- Not yet run: `usb`, CAN with other nodes, `open_drain`, `nmi`, `i2c`, and
+  the 64- and 100-pin chips.
 
 PIC32CM SG00:
 

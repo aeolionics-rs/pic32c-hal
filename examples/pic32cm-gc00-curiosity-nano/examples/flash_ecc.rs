@@ -4,7 +4,7 @@
 
 //! `pic32c-hal`'s `flash` reads meeting ECC errors on the GC00, with the
 //! `flash-ecc-hard-fault` feature (which the board crate's `hard-fault` turns on), made with
-//! the FCR's fault injection (DS60001916 section 33.2.7) instead of a torn
+//! the FCR's fault injection (DS60001916 section 29.2.7) instead of a torn
 //! write, on the first page of the `flash` example's top scratch area
 //! (offset `0x7_C000`).
 //!
@@ -35,13 +35,6 @@
 //! the driver, still faults, so the board's `HardFault` report (its PC in
 //! this program) is the last line, and the program stops there. Without it,
 //! LED0 blinks slowly when all passed, fast on a failure.
-//!
-//! On the board (2026-12-01, fuse in bypass and unlocked) all pass: the
-//! routine runs from SRAM, the double error comes back as `Err(Ecc)` with
-//! no reset, the image pyOCD wrote runs with ECC on, the double fault in
-//! bypass flips data bits 0 and 1, and the read outside the driver reaches
-//! the board's report with the example's own `ldrb` as the PC. The 4 KiB
-//! page, uncached, reads in 739 µs checked and 522 µs in bypass.
 
 #![no_std]
 #![no_main]
@@ -53,7 +46,7 @@ use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use panic_halt as _;
 use pic32c_hal::flash::{EccMode, Error, Flash, PAGE_SIZE, PFM_BASE, WORD_SIZE, ecc_mode};
 use pic32c_hal::gpio::{Level, Output};
-use pic32cm_gc00_curiosity_nano::{Log, micros};
+use pic32cm_gc00_curiosity_nano::{FLASH_SETTLE, Log, micros};
 
 pic32cm_gc00_curiosity_nano::boot!();
 
@@ -267,6 +260,7 @@ fn main() -> ! {
         reg(CTRLB),
     );
     no_injection();
+    block_for(FLASH_SETTLE);
 
     let result = bench.flash.erase(PAGE, PAGE + u(PAGE_SIZE)).and_then(|()| bench.flash.write(PAGE, &pattern()));
     bench.check("page erased, words written", result.is_ok(), result);

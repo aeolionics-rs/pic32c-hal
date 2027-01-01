@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! `pic32c-hal`'s `flash` on the GC00's FCW (04971), on two scratch areas
-//! of PFM, empty in the board's backup and far above the program: the top
+//! of PFM, far above the program (it erases what is there): the top
 //! 16 KiB (offset `0x7_C000`, 4 pages) and a page in the middle (offset
 //! `0x4_0000`). PFM is one panel here, so the CPU, running from it, stalls
 //! through every erase and write: the `SysTick`s counted meanwhile (at
@@ -32,7 +32,7 @@ use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use panic_halt as _;
 use pic32c_hal::flash::{Error, Flash, PAGE_SIZE, ROW_SIZE, WORD_SIZE};
 use pic32c_hal::gpio::{Level, Output};
-use pic32cm_gc00_curiosity_nano::{Log, micros};
+use pic32cm_gc00_curiosity_nano::{FLASH_SETTLE, Log, micros};
 
 pic32cm_gc00_curiosity_nano::boot!();
 
@@ -108,6 +108,7 @@ fn main() -> ! {
     );
 
     // The areas used are far above the program.
+    block_for(FLASH_SETTLE);
     let mut flash = Flash::new_blocking(peripherals.FCW);
     let mut failures = 0;
     failures += area(&mut flash, &mut log, "top", TOP_AREA, 4);
