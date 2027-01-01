@@ -16,6 +16,11 @@
 //! - LED0 PD07, lit high; SW0 PC03, low when pressed, with a pull-up on the
 //!   board.
 //! - The 32.768 kHz crystal Y100 on PB01 and PB02, for the RTC.
+//! - The target USB-C connector can't work with an ordinary cable: the
+//!   board (revision 1) crosses the pair, the connector's D+ to PD02, the
+//!   chip's D-, and its D- to PD03, the chip's D+ (the user guide's
+//!   schematic, sheet 2). A host sees a low-speed device and can't address
+//!   it. The chip's pins are fixed, so software can't undo it.
 //! - The NMI pin, PD00, isn't 5 V tolerant, though the data sheet says so
 //!   (erratum 2.4.2, DS80001195A).
 //!
