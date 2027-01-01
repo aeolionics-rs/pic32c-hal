@@ -49,17 +49,21 @@
 //! On the SG00 a reset while a flash word is being written can hang the
 //! chip: nothing runs after it, and neither the reset pin nor a watchdog
 //! ends it, only turning the power off and on. On the bench (one PIC32CM
-//! SG00 Curiosity Pro, silicon A0) 42 of about 3,870 resets that landed
+//! SG00 Curiosity Pro, silicon A0) 47 of about 5,380 resets that landed
 //! among the writes to a page did so, whether they came from the reset pin,
 //! `SYSRESETREQ` or the watchdog, with `PREPG` or without; none of about
-//! 3,220 that cut a page erase did. The errata (DS80001141A) don't list it.
-//! The data sheet's table 31-2 has only a power-on reset, or leaving backup
-//! sleep, reset the flash panel's controller, which may be why. The other
-//! chips haven't been tested. So:
+//! 4,700 that cut a page erase did. A PIC32CM GC00 (silicon A0), which has
+//! the same flash controller, did it too, 3 times in about 2,300 resets by
+//! `SYSRESETREQ` during writes and erases. Microchip's errata (DS80001141A)
+//! don't list it. The data sheet's table 31-2 has only a power-on reset, or
+//! leaving backup sleep, reset the flash panel's controller, which may be
+//! why. The PIC32CK hasn't been tested. So:
 //!
 //! - Reset from software with
 //!   [`reset::system_reset`](crate::reset::system_reset), which waits for
-//!   the operation under way, in panic and fault handlers too.
+//!   the operation under way, in panic and fault handlers too. None of 6,000
+//!   such resets hung the SG00, about 3,000 of them asked for during a
+//!   write, nor did 2,000 the GC00.
 //! - Keep the watchdog from running out during a write: feed it before each
 //!   one, and split long ones. A 1 KiB row takes about 8 ms, and a 4 KiB
 //!   page about 32 ms, more by flash words.
