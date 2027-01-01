@@ -44,8 +44,53 @@
 //! An async operation dropped part way finishes before the drop returns (a
 //! row write reads its data from the caller's buffer while it runs).
 //!
-//! PFM write protection (PWP) is the application's to set; it is off out of
-//! reset.
+//! # Resets during an erase or a write
+//!
+//! A reset doesn't wait for the operation under way. It can leave the word
+//! being written corrupt, or the page being erased only partly erased
+//! (DS60001921 table 33-1, which has software verify the result after
+//! one). So reset from software with
+//! [`reset::system_reset`](crate::reset::system_reset), which waits for the
+//! operation to end, in panic and fault handlers too. It waits for one
+//! operation, not for the rest of a longer [`write`](NorFlash::write) or
+//! [`erase`](NorFlash::erase): data that must be whole still needs a
+//! checksum or a marker written last.
+//!
+//! Resets that don't come from the program can't be held off: the reset
+//! pin, a debugger's, a brown-out. Keep the watchdog from running out during
+//! a write: feed it before each one, and split long ones. On the SG00 a
+//! 1 KiB row takes about 8 ms, and a 4 KiB page about 32 ms, more by flash
+//! words.
+//!
+//! ## Possible erratum: PIC32CM SG00 and GC00
+//!
+//! On these two a reset during a word's write can also hang the chip:
+//! nothing runs after it, and neither the reset pin nor a watchdog ends it,
+//! only turning the power off and on. Microchip's errata (DS80001141A for
+//! the SG00) don't list it. Seen on one board of each, both silicon A0:
+//!
+//! - SG00: 47 of about 5,380 resets that landed among the writes to a page,
+//!   from the reset pin, `SYSRESETREQ` and the watchdog, with `PREPG` or
+//!   without. None of about 4,700 that landed in a page erase.
+//! - GC00 (not a chip this HAL supports yet): 3 of about 2,300 by
+//!   `SYSRESETREQ`, in writes and erases.
+//! - With [`reset::system_reset`](crate::reset::system_reset), none of 6,000
+//!   on the SG00 and 2,000 on the GC00, half of them asked for just after a
+//!   word's write began. On these chips a program in flash stalls until the
+//!   operation ends, as PFM is one panel, so that may be what held the reset
+//!   back in those runs, and not the check of `STATUS.BUSY`. The check is for
+//!   code that runs meanwhile: from SRAM or a cache, or on the PIC32CK from
+//!   the other panel. The plain `SYSRESETREQ`s above came from SRAM.
+//!
+//! The data sheet's table 31-2 has only a power-on reset, or leaving backup
+//! sleep, reset the flash panel's controller, which may be why. A board with
+//! either chip that must recover by itself needs something that can cut the
+//! chip's power.
+//!
+//! PFM write protection (PWP) is the application's to set; it is off after
+//! power-on. On the SG00 other resets clear only its lock (seen on the
+//! bench): pages protected before one stay so until the application, or a
+//! power cycle, lifts it.
 //!
 //! # Boot flash
 //!
@@ -508,6 +553,11 @@ fn start(operation: Operation, address: u32, setup: impl FnOnce()) -> Result<(),
 /// Whether the operation started has ended (DONE or an error).
 fn ended() -> bool {
     read(STATUS) & STATUS_BUSY == 0 && read(INTFLAG) & (DONE | ERRORS) != 0
+}
+
+/// Whether no operation runs, the HAL's or another's.
+pub(crate) fn idle() -> bool {
+    read(STATUS) & STATUS_BUSY == 0
 }
 
 /// Ends the operation: its flags, the mutex back, the cache invalidated.

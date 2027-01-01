@@ -696,6 +696,12 @@ PIC32CM SG00:
   [aeolionics-contrib/csp_apps_pic32cm_sg00_gc00](https://github.com/aeolionics-contrib/csp_apps_pic32cm_sg00_gc00/tree/sg00-nmi-repro),
   to raise with Microchip. Until it's explained, `Nmi` builds for the SG00
   but doesn't work on this silicon; an EXTINT line is the fallback.
+- A possible erratum, not in Microchip's: a reset during a flash write, by
+  the reset pin, `SYSRESETREQ` or the watchdog, can hang the chip until its
+  power is cycled (silicon A0; a PIC32CM GC00 does it too). `flash`'s docs
+  have the figures. `reset::system_reset`, which waits for the flash, never
+  did in 8,000 resets on the two. Open: whether a brown-out does it, and
+  whether the PIC32CK does.
 - The ADC's temperature sensor: SUPC has TSEN, but the data sheet lists no
   ADC input for it and the CAL OTP no factory readings (the CK's
   FCCFG69-71), so `adc` offers neither yet.
