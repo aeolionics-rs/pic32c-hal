@@ -715,7 +715,10 @@ PIC32CM GC00:
 
 - The DFLL48M locked to the 32.768 kHz crystal or to USB's start of frame,
   for boards without a main crystal: USB needs it.
-- Not yet run: `usb`, CAN with other nodes, `open_drain`, `nmi`, `i2c`, and
+- `usb` hasn't run on a GC00: the Curiosity Nano (revision 1) has D+ and D-
+  crossed between its target USB-C and the chip (sheet 2 of its schematic),
+  so a host sees a low-speed device it can't address.
+- Not yet run: CAN with other nodes, `open_drain`, `nmi`, `i2c`, and
   the 64- and 100-pin chips.
 
 PIC32CM SG00:
