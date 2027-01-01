@@ -64,23 +64,28 @@
 //!
 //! ## Possible erratum: PIC32CM SG00 and GC00
 //!
-//! On these two a reset during a word's write can also hang the chip:
-//! nothing runs after it, and neither the reset pin nor a watchdog ends it,
-//! only turning the power off and on. Microchip's errata (DS80001141A for
-//! the SG00) don't list it. Seen on one board of each, both silicon A0:
+//! On these two a reset just as an erase or a write starts can also hang the
+//! chip: nothing runs after it, and neither the reset pin nor a watchdog
+//! ends it, only turning the power off and on. Microchip's errata
+//! (DS80001141A for the SG00) don't list it. Seen on one board of each, both
+//! silicon A0:
 //!
-//! - SG00: 47 of about 5,380 resets that landed among the writes to a page,
-//!   from the reset pin, `SYSRESETREQ` and the watchdog, with `PREPG` or
-//!   without. None of about 4,700 that landed in a page erase.
-//! - GC00 (not a chip this HAL supports yet): 3 of about 2,300 by
-//!   `SYSRESETREQ`, in writes and erases.
-//! - With [`reset::system_reset`](crate::reset::system_reset), none of 6,000
-//!   on the SG00 and 2,000 on the GC00, half of them asked for just after a
-//!   word's write began. On these chips a program in flash stalls until the
-//!   operation ends, as PFM is one panel, so that may be what held the reset
-//!   back in those runs, and not the check of `STATUS.BUSY`. The check is for
-//!   code that runs meanwhile: from SRAM or a cache, or on the PIC32CK from
-//!   the other panel. The plain `SYSRESETREQ`s above came from SRAM.
+//! - GC00 (not a chip this HAL supports yet), timed from SRAM at 72 MHz: a
+//!   `SYSRESETREQ` within about 0.6 µs of the write to CTRLOP hung it at the
+//!   first or second reset, every time, for a word's write and a page erase
+//!   alike. 0.7 µs or 1 µs into a write, none of 3,000 each did.
+//! - SG00, at random moments: 47 of about 5,380 resets that landed among the
+//!   writes to a page, from the reset pin, `SYSRESETREQ` and the watchdog,
+//!   with `PREPG` or without. None of about 4,700 that landed in a page
+//!   erase, but hardly any of those can have come in its first microsecond.
+//! - After waiting for `STATUS.BUSY` to clear, as
+//!   [`reset::system_reset`](crate::reset::system_reset) does, none: 6,000
+//!   resets on the GC00 from SRAM, during writes, and 8,000 by
+//!   `system_reset` itself on the two.
+//!
+//! A program in flash stalls until the operation ends, as PFM is one panel
+//! on these chips, so its own reset comes too late to hang them. That leaves
+//! code in SRAM or a cache, the reset pin and the watchdog.
 //!
 //! The data sheet's table 31-2 has only a power-on reset, or leaving backup
 //! sleep, reset the flash panel's controller, which may be why. A board with
