@@ -458,7 +458,12 @@ The plan is to publish to crates.io once these have stabilized.
   back intact with CTS seen holding 178 times, 2 KiB back after 200 ms
   unread with no overflow, the same through a `BufferedUart`'s 256-byte
   rings, and the controls without flow control losing bytes. `nmi` does
-  not pass: see the to-do list.
+  not pass: see the to-do list. `usb_recovery`, `usb_echo` with the
+  DFLL48M tuned to the host in the crystal's place, enumerated at each of
+  11 starts, within 0.6 s, and echoed 1,196 runs of `cdc_echo_test.py` in
+  two minutes without a failure, at 508 kB/s both ways, the DFLL48M locked
+  and within 230 ppm of 48 MHz against the 32.768 kHz crystal. How it
+  settles after the cable is pulled hasn't been tried.
 - `pac/pic32cm-gc00-pac`: the PIC32CM5112GC00100's PAC, from the
   PIC32CM-GC00_DFP 1.0.27 SVD, made as the SG00's is.
 - PIC32CM GC00 (Cortex-M23, features `pic32cm5112gc00048`, `-gc00064` and
@@ -471,6 +476,7 @@ The plan is to publish to crates.io once these have stabilized.
   from the DFLL48M, open loop: too loose for USB, or for CAN with other
   nodes. With `clocks::Dfll48m::UsbRecovery` the DFLL48M is tuned to the
   USB host's start of frame, for a USB device without a crystal.
+  Run on the SG00 board, whose USB works, not on a GC00 (see the to-do).
 - `examples/pic32cm-gc00-curiosity-nano`: board support for the GC00
   Curiosity Nano + Touch (EV23Z30A; VCOM on SERCOM2 PC04/PD06, LED0 PD07,
   SW0 PC03, no main crystal). Feature `hard-fault` is the SG00 board's.
