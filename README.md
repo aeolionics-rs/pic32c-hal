@@ -481,21 +481,25 @@ The plan is to publish to crates.io once these have stabilized.
   build --release -p pic32cm-gc00-curiosity-nano --target
   thumbv8m.base-none-eabi --example blink`. Microchip's GC00 pack has no
   flash algorithms, so load with pyOCD and the SG00's, by sector, never a
-  chip erase. The boot flash's 8 bytes (section `.bfm`) go in on their own:
-  `arm-none-eabi-objcopy -O binary -R .bfm blink blink.pfm.bin`,
-  `arm-none-eabi-objcopy -O binary -j .bfm blink blink.bfm.bin`, then for
-  each `pyocd load --pack Microchip.PIC32CM-SG00_DFP.1.2.83.atpack -t
-  pic32cm5112sg00100 -e sector --format bin -a ADDRESS FILE`, at
-  0x0C000000 for the first and 0x08000000 for the second.
-  The flash programs wait 5 s before their first erase, clear of pyOCD's
-  own resets after a load: a reset as an erase or write starts can hang the
-  chip until its power is cycled, so don't reset one before it reports.
+  chip erase. The boot flash's 8 bytes (section `.bfm`) are a file of their
+  own: `arm-none-eabi-objcopy -O binary -R .bfm blink blink.pfm.bin`, and
+  `-j .bfm` for `blink.bfm.bin`; then `pyocd load --pack
+  Microchip.PIC32CM-SG00_DFP.1.2.83.atpack -t pic32cm5112sg00100 -e sector
+  --no-reset --format bin blink.pfm.bin@0x0C000000
+  blink.bfm.bin@0x08000000`. The program starts as the load closes, so have
+  the serial port open first. Don't reset or reconnect to a flash program
+  before it reports: a reset as an erase or write starts can hang the chip
+  until its power is cycled (they wait 5 s before their first erase, clear
+  of pyOCD's own resets).
   Passed on the board: `uart_echo` (20,000 bytes intact at 115,200 baud),
   `watchdog`, `gpio`, `exti` (woken 23-24 µs after the flip, 100 edges with
   none missed), `rtc` (the DFLL48M 2,200 ppm off against the crystal),
   `adc` (the bandgap at 1,481 counts, AVDD 3,318 mV), `dma` (16 KiB of
   words at 53 MB/s), `uart_dma`, `uart_ring` (50,000 bytes), `spi` (to
-  12 MHz) and `can_loopback` (every classic and FD frame).
+  12 MHz), `can_loopback` (every classic and FD frame), `flash` and
+  `flash_async` (page erase 19.5 ms, 1 KiB row 7.9 ms, 16-byte word 129 µs)
+  and `flash_ecc` (4 KiB read checked in 739 µs; the board's fuses lock ECC
+  on, so its bypass checks don't run).
 - `pac/pic32cm-gv00-pac`: the PIC32CM3204GV00064's PAC, from the
   PIC32CM-GV_DFP 1.3.47 SVD (svd2rust 0.37.1 and form). The SVD has no
   PTC, so neither has the PAC.
