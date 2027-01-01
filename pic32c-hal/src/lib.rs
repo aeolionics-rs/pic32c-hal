@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Drivers for Microchip's PIC32C microcontrollers, so far the PIC32CK SG
-//! and GC (DS60001795), the PIC32CM SG00 (DS60001921) and PL10
-//! (DS40002667) and, in part, the PIC32CM GV00 (DS60001881: clocks, GPIO,
+//! and GC (DS60001795), the PIC32CM SG00 (DS60001921), GC00
+//! (DS60001916) and PL10 (DS40002667) and, in part, the PIC32CM GV00 (DS60001881: clocks, GPIO,
 //! the UART, SPI, I2C, flash, the watchdog, the RTC, the EIC, the ADC, its
 //! DAC, the unique ID and the time driver), in Embassy's style. As in
 //! embassy-stm32, `build.rs` turns the chip feature into cfgs naming its
@@ -16,7 +16,7 @@
 //!   which checks at compile time that the vectors call their handlers;
 //! - [`adc`]: the 12-bit ADC, one read at a time, blocking or async, from
 //!   the pins, the bandgap and the temperature sensor;
-//! - `boot!` (the PIC32CK and the SG00): the boot flash vector and the SRAM
+//! - `boot!` (the PIC32CK, the SG00 and the GC00): the boot flash vector and the SRAM
 //!   initialisation a program in program flash needs;
 //! - [`cache`]: the L1 cache in front of flash, on by default;
 //! - [`dac`]: the GV00's 10-bit DAC;
@@ -53,9 +53,12 @@
 //! `pic32ck2051sg01144`, for the PIC32CK1025 or PIC32CK2051, SG01 or GC01
 //! (the GC's PAC lacks the Secure views of PORT and the EIC, and the HSM),
 //! in 64, 100 or 144 pins, which decides the pins there are;
-//! `pic32cm5112sg00100`, `pic32cm6408pl10048` or `pic32cm3204gv00064`.
-//! Each family has its own PAC. Feature `rt`
-//! brings in the PAC's vector table and lets the HAL define the time
+//! `pic32cm5112sg00100`, `pic32cm6408pl10048` or `pic32cm3204gv00064`; or
+//! `pic32cm5112gc00048`, `-gc00064` or `-gc00100`. The GC00 is the SG00
+//! without its HSM, PUF, `TrustRAM` and `TrustZone`, every other peripheral
+//! at the same address: what these docs say of the SG00 holds for the GC00
+//! too, unless they say otherwise (its data sheet's chapter and table
+//! numbers differ). Each family has its own PAC. Feature `rt` brings in the PAC's vector table and lets the HAL define the time
 //! driver's handlers. [`init`] sets the [`clocks`] up from its [`Config`],
 //! and the drivers' rates follow from it.
 //!

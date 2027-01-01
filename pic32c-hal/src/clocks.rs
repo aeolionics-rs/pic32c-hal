@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The clock tree (DS60001795 chapters 19, OSCCTRL, and 20, GCLK; on the
-//! PIC32CM SG00, DS60001921 chapters 21 and 22, the same IP): the crystal
+//! PIC32CM SG00, DS60001921 chapters 21 and 22, and on the GC00, DS60001916
+//! chapters 17 and 18, the same IP): the crystal
 //! oscillator (XOSC), PLL0, and the twelve generic clock generators that
 //! feed the CPU (generator 0) and the peripherals' channels.
 //!

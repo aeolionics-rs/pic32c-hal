@@ -12,13 +12,14 @@ its example is being tested.
 | PIC32CK SG01 Curiosity Ultra (EV33A17A) | The main CK board: TrustZone (the `PORT_SEC` view), the HSM; `uart_peer`, the far end for the UART examples. |
 | PIC32CK GC01 Curiosity Ultra (EV44P93A) | The CK without TrustZone; the far end for `can_ping`/`can_echo`. |
 | PIC32CM SG00 Curiosity Pro (EV53V42A) | The SG00 examples. |
+| PIC32CM GC00 Curiosity Nano (EV23Z30A) | The GC00 examples. |
 | PIC32CM PL10 Curiosity Nano (EV10P22A) | The PL10 examples. |
 | PIC32CM GV-Value Line Curiosity Nano+ Touch (EV80D90A) | The GV00 examples. Its target supply must be 3.3 V: the user guide gives a 5.0 V factory default, over the GV00's 3.63 V (`pymcuprog getvoltage` reads it). |
 
 # Connections
 
 - **USB to the host:** each Curiosity Ultra's PKoB4 debug port (flashing
-  and the VCOM log), the PL10's and the GV's nEDBG. A CK board's J203 only
+  and the VCOM log), the PL10's, the GV's and the GC00's on-board debuggers. A CK board's J203 only
   while running `usb_echo`, and the SG01's J202 (USB-C, high speed) while
   running `usbhs_echo`, by an A-to-C or a C-to-C cable: the CC switches'
   control (USB0_DRD, PA12) is pulled low, which leaves 5.1k on CC, so a
@@ -57,6 +58,10 @@ its example is being tested.
   EXT1 pin 7 (PA01, RTS), pin 16 (TX) to EXT1 pin 9 (PA00, RX), pin 17
   (RTS) to EXT1 pin 8 (PA02, CTS), pin 18 (RX) from EXT2 pin 10 (PD09,
   TX), and GND. The SG01's EXT2 takes one board under test at a time.
+- **GC00 Nano:** PD01 jumpered to PD00 (edge pins 9 and 10), for `nmi` and
+  `open_drain` (off for `i2c`, whose device goes on those pins, with its
+  own pull-ups: the board has none); PB03 to PB05 left open, for `spi`.
+  `can_loopback` needs no wiring.
 - **GV:** PA10 jumpered to PA11 and PA18 to PA19, for `exti` (PA10-PA11
   for `open_drain` too); PA09 to
   PA08, for `nmi`; an SHT40 and BMP280 module on PA22 (SDA) and PA23
@@ -73,6 +78,10 @@ its example is being tested.
 
 # Flashing
 
+- The GC00 with pyOCD too, but Microchip's `PIC32CM-GC00_DFP` (1.0.27) has
+  no flash algorithms. Load with the SG00's (`-t pic32cm5112sg00100`, the
+  `PIC32CM-SG00_DFP` pack), by sector (`-e sector`), never a chip erase.
+  The README has the commands.
 - Both families with pyOCD and Microchip's packs (`Microchip.PIC32CK-SG_DFP`
   and `-GC_DFP`, `Microchip.PIC32CM-PL_DFP`, `Microchip.PIC32CM-GV_DFP`);
   the PL10 at 100 kHz.

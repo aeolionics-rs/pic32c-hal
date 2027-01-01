@@ -117,6 +117,12 @@ impl core::fmt::Write for Log {
     }
 }
 
+/// How long the flash programs wait before their first erase. A reset as an
+/// erase or write starts can hang this chip until its power is cycled
+/// (pic32c-hal's `flash` docs), and pyOCD resets it after a load, by default
+/// twice: this keeps those resets clear of the flash.
+pub const FLASH_SETTLE: embassy_time::Duration = embassy_time::Duration::from_secs(5);
+
 /// Microseconds since the time driver started.
 #[must_use]
 pub fn micros() -> u64 {

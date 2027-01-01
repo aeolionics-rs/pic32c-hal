@@ -33,7 +33,7 @@ use panic_halt as _;
 use pic32c_hal::bind_interrupts;
 use pic32c_hal::flash::{self, Async, Flash, PAGE_SIZE, ROW_SIZE};
 use pic32c_hal::gpio::{Level, Output};
-use pic32cm_gc00_curiosity_nano::{Log, micros};
+use pic32cm_gc00_curiosity_nano::{FLASH_SETTLE, Log, micros};
 
 pic32cm_gc00_curiosity_nano::boot!();
 
@@ -162,6 +162,7 @@ async fn main(_spawner: Spawner) {
     let mut log = Log::init(p.SERCOM2, p.PC04, p.PD06);
     let mut led = Output::new(p.PD07, Level::Low);
     let _ = writeln!(log, "\npic32cm-gc00-curiosity-nano flash_async");
+    Timer::after(FLASH_SETTLE).await;
     let mut flash = Flash::new(p.FCW, Irqs);
 
     let failures = match select(tests(&mut flash, &mut log), ticker()).await {

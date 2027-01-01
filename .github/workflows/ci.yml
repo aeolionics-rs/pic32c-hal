@@ -52,6 +52,7 @@ jobs:
       - run: cargo test -p pic32c-hal --features pic32cm5112sg00100 --lib
       # The SG00's checked flash reads, which make the HAL own HardFault.
       - run: cargo test -p pic32c-hal --features pic32cm5112sg00100,flash-ecc-hard-fault --lib
+      - run: cargo test -p pic32c-hal --features pic32cm5112gc00048,flash-ecc-hard-fault --lib
       - run: cargo test -p pic32c-hal --features pic32cm6408pl10048 --lib
       - run: cargo test -p pic32c-hal --features pic32cm3204gv00064 --lib
       # The bootloader's decision (pic32c-boot), a pure function.
@@ -82,6 +83,9 @@ jobs:
           - chip: pic32cm5112sg00100
             target: thumbv8m.base-none-eabi
             features: can-hal,embassy-time,exti,flash-ecc-hard-fault,time-driver,usb
+          - chip: pic32cm5112gc00048
+            target: thumbv8m.base-none-eabi
+            features: can-hal,embassy-time,exti,flash-ecc-hard-fault,time-driver,usb
           - chip: pic32cm3204gv00064
             target: thumbv6m-none-eabi
             features: time-driver
@@ -104,7 +108,7 @@ jobs:
         env:
           PIC32C_HAL_RNG: raw
 
-  # Every PIC32CK device builds: each package has its own pins file, and the
+  # Every PIC32CK and PIC32CM GC00 device builds: each package has its own pins file, and the
   # drivers must name no pin a smaller package lacks.
   devices:
     runs-on: ubuntu-latest
@@ -122,6 +126,9 @@ jobs:
                 cargo check -p pic32c-hal --target thumbv8m.main-none-eabihf --features "pic32ck${density}${variant}01${package},rt,unstable-pac,can-hal,eth,exti,time-driver,usb,usbhs"
               done
             done
+          done
+          for package in 048 064 100; do
+            cargo check -p pic32c-hal --target thumbv8m.base-none-eabi --features "pic32cm5112gc00${package},rt,unstable-pac,can-hal,exti,time-driver,usb"
           done
 
   # The board crates and their bench programs. The TLS programs build C and
@@ -183,6 +190,18 @@ jobs:
         run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
       - run: cargo clippy --release -p pic32cm-sg00-curiosity-pro --target thumbv8m.base-none-eabi --examples -- -D warnings
       - run: cargo clippy --release -p pic32cm-sg00-curiosity-pro --target thumbv8m.base-none-eabi --features can,hard-fault --examples -- -D warnings
+
+  gc00-board:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - if: inputs.embassy-rev
+        env:
+          EMBASSY_REV: ${{ inputs.embassy-rev }}
+        run: python3 -I tools/embassy-main.py "$EMBASSY_REV"
+      - run: cargo clippy --release -p pic32cm-gc00-curiosity-nano --target thumbv8m.base-none-eabi --examples -- -D warnings
+      - run: cargo clippy --release -p pic32cm-gc00-curiosity-nano --target thumbv8m.base-none-eabi --features hard-fault --examples -- -D warnings
 
   checks:
     runs-on: ubuntu-latest

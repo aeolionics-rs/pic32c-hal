@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! The DMA controller of the PIC32CM SG00 (DS60001921 chapter 28) and the
-//! PL10 (DS40002667): one DMAC, with 8 channels on the SG00 (`DMA_CH0` to
+//! The DMA controller of the PIC32CM SG00 (DS60001921 chapter 28), the
+//! GC00 (DS60001916 chapter 24) and the PL10 (DS40002667): one DMAC, with 8 channels on the SG00 and GC00 (`DMA_CH0` to
 //! `DMA_CH7`) and 2 on the PL10 (`DMA_CH0`, `DMA_CH1`), each a singleton.
 //!
 //! This is the SAM D21/C21 kind of DMAC (`dma_u2223_v2`), not the PIC32CK's
@@ -704,7 +704,9 @@ impl<'a> Transfer<'a> {
         running(self.channel.number())
     }
 
-    /// Bytes still to move.
+    /// Bytes still to move. After a bus error, don't rely on it: on the
+    /// GC00 the DMAC may not write back how far it got (Microchip's erratum
+    /// 2.5.1, DS80001195A). The transfer's result still reports the error.
     #[must_use]
     pub fn remaining(&self) -> usize {
         let number = self.channel.number();

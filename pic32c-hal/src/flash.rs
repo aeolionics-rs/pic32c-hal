@@ -70,10 +70,10 @@
 //! (DS80001141A for the SG00) don't list it. Seen on one board of each, both
 //! silicon A0:
 //!
-//! - GC00 (not a chip this HAL supports yet), timed from SRAM at 72 MHz: a
-//!   `SYSRESETREQ` within about 0.6 µs of the write to CTRLOP hung it at the
-//!   first or second reset, every time, for a word's write and a page erase
-//!   alike. 0.7 µs or 1 µs into a write, none of 3,000 each did.
+//! - GC00, timed from SRAM at 72 MHz: a `SYSRESETREQ` within about 0.6 µs of
+//!   the write to CTRLOP hung it at the first or second reset, every time,
+//!   for a word's write and a page erase alike. 0.7 µs or 1 µs into a write,
+//!   none of 3,000 each did.
 //! - SG00, at random moments: 47 of about 5,380 resets that landed among the
 //!   writes to a page, from the reset pin, `SYSRESETREQ` and the watchdog,
 //!   with `PREPG` or without. None of about 4,700 that landed in a page
